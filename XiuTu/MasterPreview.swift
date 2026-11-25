@@ -94,6 +94,81 @@ enum MasterPreview {
             c.exposure = 0.1; c.contrast = -0.05; c.saturation = 0.15; c.temperature = 0.1; c.tint = 0.06; c.fade = 0.18
             c.shadowTint = SIMD3(0.02, 0.0, 0.01); c.highlightTint = SIMD3(0.03, 0.015, 0.0)
         },
+        make("奥山由之", bloom: 0.2) { c in
+            c.exposure = 0.12; c.contrast = -0.12; c.fade = 0.28; c.saturation = -0.05; c.temperature = 0.06; c.shadowTint = SIMD3(-0.02, 0.018, 0.01); c.highlightTint = SIMD3(0.035, 0.015, -0.015)
+        },
+        make("市桥织江") { c in
+            c.exposure = 0.32; c.contrast = -0.28; c.shadows = 0.35; c.saturation = -0.1; c.fade = 0.2; c.temperature = -0.04; c.shadowTint = SIMD3(-0.01, 0.01, 0.02); c.highlightTint = SIMD3(0.015, 0.01, 0)
+        },
+        make("佐内正史") { c in
+            c.contrast = 0.18; c.saturation = 0.1; c.temperature = -0.05; c.shadows = -0.05; c.highlightTint = SIMD3(0, 0.008, 0.012)
+        },
+        make("植田正治") { c in
+            c.exposure = 0.15; c.contrast = -0.02; c.saturation = -0.35; c.fade = 0.1; c.temperature = 0.04
+        },
+        make("木村伊兵卫") { c in
+            c.contrast = 0.08; c.saturation = -0.12; c.temperature = 0.05; c.fade = 0.1; c.highlightTint = SIMD3(0.02, 0.01, -0.01)
+        },
+        make("杉本博司") { c in
+            c.contrast = -0.02; c.saturation = -0.45; c.fade = 0.14; c.temperature = -0.04
+        },
+        make("郎静山") { c in
+            c.exposure = 0.2; c.contrast = -0.08; c.saturation = -0.35; c.fade = 0.24; c.temperature = 0.05
+        },
+        make("侯孝贤") { c in
+            c.exposure = -0.06; c.contrast = 0.02; c.saturation = -0.1; c.temperature = 0.08; c.shadowTint = SIMD3(-0.012, 0.014, 0); c.highlightTint = SIMD3(0.03, 0.016, -0.02)
+        },
+        make("罗伯特·弗兰克") { c in
+            c.exposure = -0.1; c.contrast = 0.04; c.saturation = -0.25; c.fade = 0.2; c.temperature = 0.05; c.shadowTint = SIMD3(0, 0.012, -0.004)
+        },
+        make("寇德卡", vignette: 0.25) { c in
+            c.contrast = 0.4; c.shadows = -0.25; c.saturation = -0.3; c.exposure = -0.08
+        },
+        make("亚历克斯·韦伯") { c in
+            c.contrast = 0.45; c.saturation = 0.3; c.shadows = -0.35; c.temperature = 0.06
+        },
+        make("恩斯特·哈斯") { c in
+            c.contrast = 0.22; c.saturation = 0.25; c.shadows = -0.12; c.temperature = 0.04; c.highlightTint = SIMD3(0.02, 0.008, -0.01)
+        },
+        make("斯蒂芬·肖尔") { c in
+            c.exposure = 0.1; c.contrast = -0.06; c.saturation = -0.06; c.fade = 0.08
+        },
+        make("亚历克·索斯") { c in
+            c.contrast = -0.1; c.saturation = -0.15; c.temperature = -0.05; c.fade = 0.12
+        },
+        make("马丁·帕尔") { c in
+            c.exposure = 0.12; c.contrast = 0.25; c.saturation = 0.45
+        },
+        make("保罗·罗维西", vignette: 0.25) { c in
+            c.contrast = -0.12; c.saturation = -0.28; c.fade = 0.25; c.temperature = 0.03; c.shadowTint = SIMD3(0, 0.004, 0.025); c.highlightTint = SIMD3(0.02, 0.008, 0)
+        },
+        make("尤尔根·泰勒") { c in
+            c.exposure = 0.18; c.contrast = 0.2; c.saturation = 0.02; c.temperature = -0.06; c.highlights = 0.1
+        },
+        make("托德·海多", vignette: 0.35) { c in
+            c.exposure = -0.28; c.contrast = -0.02; c.saturation = -0.15; c.temperature = -0.1; c.fade = 0.15; c.shadowTint = SIMD3(-0.015, 0.015, 0.02); c.highlightTint = SIMD3(0.05, 0.03, -0.02)
+        },
+        make("迈克尔·肯纳", vignette: 0.28) { c in
+            c.exposure = 0.1; c.contrast = -0.02; c.saturation = -0.4; c.fade = 0.15; c.temperature = -0.1; c.shadowTint = SIMD3(0, 0.004, 0.02)
+        },
+        make("丰塔纳") { c in
+            c.contrast = 0.28; c.saturation = 0.5; c.vibrance = 0.2; c.shadows = -0.05
+        },
+        make("古尔斯基") { c in
+            c.exposure = 0.1; c.contrast = 0.02; c.saturation = 0.05; c.highlights = -0.1
+        },
+        make("小津安二郎") { c in
+            c.contrast = -0.02; c.saturation = -0.05; c.temperature = 0.06; c.fade = 0.1; c.highlightTint = SIMD3(0.02, 0.012, -0.012)
+        },
+        make("是枝裕和") { c in
+            c.exposure = 0.12; c.contrast = -0.14; c.temperature = 0.06; c.fade = 0.12; c.saturation = -0.05
+        },
+        make("库布里克") { c in
+            c.contrast = 0.12; c.saturation = 0.02; c.temperature = -0.06; c.highlights = 0.05
+        },
+        make("维伦纽瓦") { c in
+            c.exposure = -0.08; c.contrast = -0.06; c.saturation = -0.25; c.temperature = 0.18; c.fade = 0.12; c.highlightTint = SIMD3(0.05, 0.02, -0.03)
+        },
     ] + cameraLooks + lightLooks)
 
     /// 相机质感按钮上的小图：沿用本机"相机"滤镜里对应的色调（没有对应的就单独配一组）。
