@@ -158,11 +158,7 @@ struct EditorView: View {
                 phoneLayout
             }
             if model.isLoading || model.isBusy || saving {
-                ProgressView()
-                    .controlSize(.large)
-                    .tint(.white)
-                    .padding(24)
-                    .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 16))
+                BusySpinner()
             }
             if let error = model.errorText {
                 Text(error).foregroundStyle(Theme.dim)
@@ -219,6 +215,13 @@ struct EditorView: View {
                 }
             }
             // 调试用：XIUTU_TOOL=adjust / ai:remove 打开后直接进某个工具，方便截图检查面板。
+            #if DEBUG
+            if let n = ProcessInfo.processInfo.environment["XIUTU_BENCH"].flatMap(Int.init), let proxy = model.proxy, let source = model.source {
+                let old = ProcessInfo.processInfo.environment["XIUTU_BENCH_OLD"] != nil
+                let out = ProcessInfo.processInfo.environment["XIUTU_BENCH_OUT"] ?? ""
+                Task.detached { OpBench.run(base: proxy, source: source, steps: n, old: old, out: out) }
+            }
+            #endif
             if let look = ProcessInfo.processInfo.environment["XIUTU_LOOK"] { await model.appendOp(.look(id: look, intensity: 1)) }
             if let name = ProcessInfo.processInfo.environment["XIUTU_TOOL"] {
                 if name.hasPrefix("ai:"), let group = AIPresetGroup(rawValue: String(name.dropFirst(3))) {
@@ -846,5 +849,23 @@ struct TextInputOverlay: View {
             text = initial
             focused = true
         }
+    }
+}
+
+/// 转圈：一眨眼就算完的不闪出来。
+private struct BusySpinner: View {
+    @State private var shown = false
+
+    var body: some View {
+        ProgressView()
+            .controlSize(.large)
+            .tint(.white)
+            .padding(24)
+            .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 16))
+            .opacity(shown ? 1 : 0)
+            .task {
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                if !Task.isCancelled { shown = true }
+            }
     }
 }

@@ -191,7 +191,7 @@ struct CollageLayout: Identifiable, Equatable {
 }
 
 /// 拼图里的一张图，以及它在格子里怎么摆。
-struct CollagePicture: Identifiable {
+struct CollagePicture: Identifiable, Equatable {
     var id = UUID()
     /// true = 正在编辑的这张图（渲染时再传进来）；false = 从相册加进来的图，存在 image 里。
     var isBase = false
@@ -216,7 +216,7 @@ struct CollagePicture: Identifiable {
 
 /// 拼图：把当前这张图和另外几张图拼成一张，作为编辑历史里的一步。
 /// 所有尺寸都按画布大小折算，预览图和原图导出拼出来的样子一致。
-struct CollageParams {
+struct CollageParams: Equatable {
     enum Mode: String, CaseIterable, Identifiable {
         case template, stitch
 

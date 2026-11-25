@@ -364,7 +364,7 @@ final class EditorModel {
         let gen = generation
         isBusy = true
         let result = await Task.detached(priority: .userInitiated) { () -> (CIImage, UIImage)? in
-            let out = EditOp.apply(ops, to: proxy)
+            let out = OpCache.shared.image(ops, to: proxy)
             guard let r = Renderer.shared.rasterize(out, maxDimension: 1600) else { return nil }
             return (r.ci, UIImage(cgImage: r.cg))
         }.value
@@ -416,13 +416,14 @@ final class EditorModel {
         let token = DraftStore.shared.token
         draftTask?.cancel()
         draftTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 600_000_000)
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
             guard !Task.isCancelled else { return }
             let wrote = await Task.detached(priority: .utility) { () -> Bool in
-                let out = EditOp.apply(all, to: proxy)
-                guard let r = Renderer.shared.rasterize(out, maxDimension: 4096) else { return false }
+                let out = OpCache.shared.image(all, to: proxy)
+                let quiet = Renderer.shared.quietContext
+                guard let r = Renderer.shared.rasterize(out, maxDimension: 4096, in: quiet) else { return false }
                 let quality = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
-                guard let data = Renderer.shared.context.heifRepresentation(
+                guard let data = quiet.heifRepresentation(
                     of: r.ci, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!, options: [quality: 0.9]) else { return false }
                 DraftStore.shared.write(original: original, snapshot: data, token: token)
                 return true
@@ -433,6 +434,7 @@ final class EditorModel {
 
     /// 正常离开编辑器：不用草稿了。
     func discardDraft() {
+        OpCache.shared.clear()
         draftTask?.cancel()
         draftTask = nil
         guard draftEnabled else { return }
@@ -533,7 +535,7 @@ final class EditorModel {
         let photo = split.photo
         Task { [weak self] in
             let r = await Task.detached(priority: .userInitiated) {
-                Renderer.shared.rasterize(EditOp.apply(photo, to: proxy), maxDimension: 1600)
+                Renderer.shared.rasterize(OpCache.shared.image(photo, to: proxy), maxDimension: 1600)
             }.value
             guard let self, !self.liftedFloating.isEmpty, let r else { return }
             self.basePreview = r.ci
@@ -776,7 +778,7 @@ final class EditorModel {
         Task {
             let prefix = plan.prefix
             let result = await Task.detached(priority: .userInitiated) { () -> (CIImage, UIImage)? in
-                let out = EditOp.apply(prefix, to: proxy)
+                let out = OpCache.shared.image(prefix, to: proxy)
                 guard let r = Renderer.shared.rasterize(out, maxDimension: 1600) else { return nil }
                 return (r.ci, UIImage(cgImage: r.cg))
             }.value
@@ -1108,7 +1110,7 @@ final class EditorModel {
             try? await Task.sleep(nanoseconds: 220_000_000)
             guard !Task.isCancelled else { return }
             let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
-                let out = EditOp.apply(all, to: proxy)
+                let out = OpCache.shared.image(all, to: proxy)
                 let e = out.extent
                 let r = CGRect(x: rect.minX * e.width, y: (1 - rect.maxY) * e.height,
                                width: rect.width * e.width, height: rect.height * e.height).integral.intersection(e)
@@ -1696,7 +1698,7 @@ final class EditorModel {
                     // 对脸、查有没有跑题：用发出去的那一块（大图）。
                     let sent = ops
                     before = await Task.detached(priority: .userInitiated) { () -> CGImage? in
-                        let full = EditOp.apply(sent, to: proxy)
+                        let full = OpCache.shared.image(sent, to: proxy)
                         return Renderer.shared.rasterize(full, maxDimension: 2560)?.cg
                     }.value ?? before
                 }
@@ -1704,7 +1706,7 @@ final class EditorModel {
                     // 脸在画面里可能很小：比较和找脸用大一点的图。
                     let sent = ops
                     if let big = await Task.detached(priority: .userInitiated, operation: {
-                        Renderer.shared.rasterize(EditOp.apply(sent, to: proxy), maxDimension: 3072)
+                        Renderer.shared.rasterize(OpCache.shared.image(sent, to: proxy), maxDimension: 3072)
                     }).value {
                         before = big.cg
                         part = big.cg
@@ -1714,7 +1716,7 @@ final class EditorModel {
                     // 比较和贴脸都用没盖滤镜的底图。
                     let sent = ops
                     let r = await Task.detached(priority: .userInitiated) {
-                        Renderer.shared.rasterize(EditOp.apply(sent, to: proxy), maxDimension: 1600)
+                        Renderer.shared.rasterize(OpCache.shared.image(sent, to: proxy), maxDimension: 1600)
                     }.value
                     if let r {
                         self?.aiBase = r.ci
@@ -1729,7 +1731,7 @@ final class EditorModel {
                     // 只发了人这一块：拼回整张，后面就和发整张的一样处理。
                     let piece = image, sent = ops
                     if let whole = await Task.detached(priority: .userInitiated, operation: {
-                        OutfitMask.paste(piece, crop: crop, over: EditOp.apply(sent, to: proxy))
+                        OutfitMask.paste(piece, crop: crop, over: OpCache.shared.image(sent, to: proxy))
                     }).value { image = whole }
                 }
                 let result = image
@@ -1739,7 +1741,7 @@ final class EditorModel {
                     // 修完的脸和原来对不上（画成别人、换了姿势）就不采用。
                     let sent = ops
                     let same = await Task.detached(priority: .userInitiated) { () -> Bool in
-                        guard let original = Self.piece(EditOp.apply(sent, to: proxy), crop) else { return true }
+                        guard let original = Self.piece(OpCache.shared.image(sent, to: proxy), crop) else { return true }
                         return FaceCheck.matches(original: original, result: result)
                     }.value
                     if !same { throw AIError(text: "AI 这次把脸画成了别人，没有采用。可以再点一次；脸太小太糊的话，先用 AI 修复里的\u{201C}增强画质\u{201D}。") }
@@ -2033,7 +2035,7 @@ final class EditorModel {
         aiTask = Task { [weak self] in
             var desc = "", box: CGRect?
             let jpeg = await Task.detached(priority: .userInitiated) { () -> Data? in
-                Self.piece(EditOp.apply(ops, to: proxy), crop).flatMap {
+                Self.piece(OpCache.shared.image(ops, to: proxy), crop).flatMap {
                     AIOneShot.prepared(UIImage(cgImage: $0), maxSide: 1024).jpegData(compressionQuality: 0.9)
                 }
             }.value
@@ -2113,7 +2115,7 @@ final class EditorModel {
         var space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         if let s = source.colorSpace, s.model == .rgb { space = s }
         let data = await Task.detached(priority: .userInitiated) { () -> Data? in
-            var out = EditOp.apply(ops, to: source)
+            var out = OpCache.shared.image(ops, to: source, keep: false)
             out = out.transformed(by: CGAffineTransform(translationX: -out.extent.minX, y: -out.extent.minY))
             if let side = options.size.maxSide { out = Renderer.shared.downscaled(out, maxDimension: side) }
             let quality = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)

@@ -144,7 +144,7 @@ extension EditorModel {
         guard let proxy else { return baseUIImage?.cgImage }
         let ops = self.ops
         return await Task.detached(priority: .userInitiated) {
-            Renderer.shared.rasterize(EditOp.apply(ops, to: proxy), maxDimension: 4096)?.cg
+            Renderer.shared.rasterize(OpCache.shared.image(ops, to: proxy), maxDimension: 4096)?.cg
         }.value
     }
 

@@ -34,7 +34,7 @@ enum BodyToneKey: String, CaseIterable, Identifiable, Hashable {
 }
 
 /// 身体提亮：只动身体的皮肤，脸不动。范围 = 人身上和"身体颜色"相近的地方（去掉脸）+ 涂上的 − 擦掉的。
-struct BodyToneParams {
+struct BodyToneParams: Equatable {
     var values: [BodyToneKey: CGFloat] = [:]
     /// 身体的肤色（点选的，或者自动找的），sRGB 0...1。
     var tone = SIMD3<Float>(0.75, 0.58, 0.5)

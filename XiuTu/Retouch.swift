@@ -221,11 +221,11 @@ extension EditorModel {
         Task { [weak self] in
             let patch = await Task.detached(priority: .userInitiated) { () -> RetouchPatch? in
                 // 按原图分辨率算，放大看也清楚。
-                let image = params.apply(to: EditOp.apply(before, to: source))
+                let image = params.apply(to: OpCache.shared.image(before, to: source))
                 switch mode {
                 case .smart: return RetouchEngine.smart(image, stroke: stroke)
                 case .clone: return RetouchEngine.clone(image, stroke: stroke, offset: offset)
-                case .restore: return original.flatMap { RetouchEngine.restore(image, original: EditOp.apply($0, to: source), stroke: stroke) }
+                case .restore: return original.flatMap { RetouchEngine.restore(image, original: OpCache.shared.image($0, to: source), stroke: stroke) }
                 }
             }.value
             guard let self, self.tool == .retouch else { return }

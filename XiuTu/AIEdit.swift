@@ -412,7 +412,7 @@ enum AIReframe: String, CaseIterable, Identifiable {
 
 /// 一次 AI 改图的结果，作为编辑历史里的一步。
 /// 涂抹过区域时，只把该区域换成 AI 的结果，其余部分保持原图和原分辨率。
-struct AIEdit {
+struct AIEdit: Equatable {
     let result: CGImage
     let strokes: [MosaicStroke]
     /// 结果对应原图的哪一块（归一化坐标，原点左上角）。nil = 整张图。AI 美颜只送脸部时用它。
@@ -635,7 +635,7 @@ enum AIRunner {
     static func run(endpoint: AIEndpoint, prompt: String, proxy: CIImage, ops: [EditOp],
                     strokes: [MosaicStroke], crop: CGRect? = nil, appendGuidance: Bool = true,
                     reframe: AIReframe = .original, references: [UIImage] = []) async throws -> CGImage {
-        var current = EditOp.apply(ops, to: proxy)
+        var current = OpCache.shared.image(ops, to: proxy)
         if let target = reframe.size {
             return try await runReframed(endpoint: endpoint, prompt: prompt, image: current, target: target, reframe: reframe)
         }

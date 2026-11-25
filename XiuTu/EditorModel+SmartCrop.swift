@@ -68,7 +68,7 @@ extension EditorModel {
                 _ = AIClient.takeLastUsage()
                 let jpeg = await Task.detached(priority: .userInitiated) { () -> Data? in
                     // 小局部也要看得清：发大一点的图。
-                    let full = proxy.map { EditOp.apply(ops, to: $0) } ?? base
+                    let full = proxy.map { OpCache.shared.image(ops, to: $0) } ?? base
                     let small = Renderer.shared.downscaled(full, maxDimension: 2048)
                     let quality = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
                     return Renderer.shared.context.jpegRepresentation(of: small, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -148,10 +148,13 @@ extension EditorModel {
         let ops = self.ops
         let items = smartCropState.items
         return await Task.detached(priority: .userInitiated) {
-            items.compactMap { item in
+            // 前面的步骤只算一遍。
+            let done = OpCache.shared.image(ops, to: source, keep: false)
+            let full = ops.isEmpty ? done : OpCache.flatten(done) ?? done
+            return items.compactMap { item in
                 var p = CropParams()
                 p.rect = item.rect
-                let out = EditOp.apply(ops + [.crop(p)], to: source)
+                let out = p.apply(to: full)
                 let moved = out.transformed(by: CGAffineTransform(translationX: -out.extent.minX, y: -out.extent.minY))
                 let quality = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
                 return Renderer.shared.context.jpegRepresentation(of: moved, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!,

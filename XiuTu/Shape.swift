@@ -396,7 +396,7 @@ struct ShapeRestoreStroke: Equatable {
 
 /// 美体塑形：按人体关键点或用户摆的辅助线对身体做变形，作为编辑历史里的一步。
 /// 一步里要么是增高（会改画布大小），要么是不改画布大小的那几种（瘦身框、缩放圈、塑形）。
-struct ShapeParams {
+struct ShapeParams: Equatable {
     /// 增高：按顺序一条一条做，后一条的位置是在前一条做完之后的画面上量的。
     var talls: [ShapeTall] = []
     var boxes: [ShapeBox] = []

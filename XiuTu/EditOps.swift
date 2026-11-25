@@ -272,7 +272,7 @@ struct MosaicParams: Equatable {
 // MARK: - 编辑历史
 
 /// 一步已确认的编辑。参数都和分辨率无关，预览图和原图走同一套操作。
-enum EditOp {
+enum EditOp: Equatable {
     case crop(CropParams)
     case adjust(AdjustParams)
     case look(id: String, intensity: CGFloat)

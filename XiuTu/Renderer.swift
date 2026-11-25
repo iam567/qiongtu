@@ -10,6 +10,11 @@ final class Renderer {
     /// RAW 冲洗专用：中间结果强制用浮点，超过白点的高光和很暗的暗部在各步之间不会被截断或量化。
     let deepContext = CIContext(options: [.cacheIntermediates: false, .workingFormat: CIFormat.RGBAh])
 
+    /// 一步一步定中间结果用的。和显示用的分开，互相不用等。
+    let stepContext = CIContext(options: [.cacheIntermediates: false, .workingFormat: CIFormat.RGBAh, .memoryTarget: Platform.isMac ? 1024 : 384])
+    /// 后台写草稿用的，不和界面抢。
+    let quietContext = CIContext(options: [.cacheIntermediates: false, .priorityRequestLow: true])
+
     func cgImage(_ image: CIImage, deep: Bool = false) -> CGImage? {
         let extent = image.extent
         guard !extent.isInfinite, extent.width >= 1, extent.height >= 1 else { return nil }
@@ -33,9 +38,9 @@ final class Renderer {
     }
 
     /// 缩小并渲染成位图，返回位图以及基于它的 CIImage（后续处理更快）。
-    func rasterize(_ image: CIImage, maxDimension: CGFloat) -> (ci: CIImage, cg: CGImage)? {
+    func rasterize(_ image: CIImage, maxDimension: CGFloat, in other: CIContext? = nil) -> (ci: CIImage, cg: CGImage)? {
         let small = downscaled(image, maxDimension: maxDimension)
-        guard let cg = cgImage(small) else { return nil }
+        guard let cg = other.map({ $0.createCGImage(small, from: small.extent, format: .RGBA8, colorSpace: Self.displaySpace) }) ?? cgImage(small) else { return nil }
         return (CIImage(cgImage: cg), cg)
     }
 }

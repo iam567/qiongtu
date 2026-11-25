@@ -42,7 +42,7 @@ enum LayerBlend: String, CaseIterable, Identifiable {
 }
 
 /// 叠在照片上面的一个图层：一张图，加上它自己的修改、抠图和摆放方式。
-struct ImageLayer: Identifiable {
+struct ImageLayer: Identifiable, Equatable {
     /// 导入时最长边缩到多少。
     static let maxSide: CGFloat = 3072
     /// 拖动时用的小图最长边。
@@ -105,7 +105,7 @@ struct ImageLayer: Identifiable {
             if ops.isEmpty {
                 edited = original
             } else {
-                let out = EditOp.apply(ops, to: CIImage(cgImage: original))
+                let out = OpCache.shared.image(ops, to: CIImage(cgImage: original), keep: false)
                 let moved = out.transformed(by: CGAffineTransform(translationX: -out.extent.minX, y: -out.extent.minY))
                 edited = Renderer.shared.cgImage(Renderer.shared.downscaled(moved, maxDimension: Self.maxSide)) ?? original
             }
@@ -156,7 +156,7 @@ struct ImageLayer: Identifiable {
 }
 
 /// 叠在照片上面的一组图层（从下到上），作为编辑历史里的一步。
-struct LayerStack {
+struct LayerStack: Equatable {
     var layers: [ImageLayer] = []
 
     var isEmpty: Bool { layers.isEmpty }

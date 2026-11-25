@@ -145,7 +145,7 @@ extension EditorModel {
                 var final = result
                 if let personMask, !visible.contains(where: { $0.cutout }) {
                     final = await Task.detached(priority: .userInitiated) { () -> CGImage in
-                        Self.restorePerson(fused: result, base: EditOp.apply(state.prefix, to: proxy), mask: personMask) ?? result
+                        Self.restorePerson(fused: result, base: OpCache.shared.image(state.prefix, to: proxy), mask: personMask) ?? result
                     }.value
                 }
                 guard let self, self.tool == .layers else { return }
@@ -212,7 +212,7 @@ extension EditorModel {
         layerState.busy = true
         Task { [weak self] in
             let result = await Task.detached(priority: .userInitiated) { () -> (CIImage, UIImage)? in
-                let out = EditOp.apply(prefix, to: proxy)
+                let out = OpCache.shared.image(prefix, to: proxy)
                 guard let r = Renderer.shared.rasterize(out, maxDimension: 1600) else { return nil }
                 return (r.ci, UIImage(cgImage: r.cg))
             }.value

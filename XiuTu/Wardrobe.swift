@@ -183,7 +183,7 @@ extension EditorModel {
             defer { wardrobeSaving = false }
             let sent = ops
             let images = await Task.detached(priority: .userInitiated) { () -> [Data] in
-                guard let big = Renderer.shared.rasterize(EditOp.apply(sent, to: proxy), maxDimension: 4096) else { return [] }
+                guard let big = Renderer.shared.rasterize(OpCache.shared.image(sent, to: proxy), maxDimension: 4096) else { return [] }
                 return Wardrobe.cutouts(big.cg)
             }.value
             guard !images.isEmpty else {
