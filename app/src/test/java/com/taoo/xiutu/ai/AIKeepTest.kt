@@ -115,13 +115,13 @@ class AIKeepTest {
 
     @Test fun masters() {
         val list = AIPresetGroup.MASTER.presets
-        assertEquals(22, list.size)
+        assertEquals(47, list.size)
         for (m in list) {
             assertTrue(m.title, MasterCompose.prompt(m.prompt, m.title, hasPerson = true) != null)
             assertTrue(m.title, MasterCompose.prompt(m.prompt, m.title, hasPerson = false) != null)
             assertTrue(m.title, "黑白" !in m.prompt.replace("不要变成黑白", ""))
         }
-        assertEquals(9, list.count { "画面保持彩色，不要变成黑白" in it.prompt })
+        assertEquals(34, list.count { "画面保持彩色，不要变成黑白" in it.prompt })
     }
 
     @Test fun outfits() {

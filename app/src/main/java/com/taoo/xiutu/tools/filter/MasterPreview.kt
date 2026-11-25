@@ -159,6 +159,81 @@ object MasterPreview {
                 exposure = 0.1f; contrast = -0.05f; saturation = 0.15f; temperature = 0.1f; tint = 0.06f; fade = 0.18f
                 shadowTint = V3(0.02f, 0.0f, 0.01f); highlightTint = V3(0.03f, 0.015f, 0.0f)
             },
+            make("奥山由之", bloom = 0.2f) {
+                exposure = 0.12f; contrast = -0.12f; fade = 0.28f; saturation = -0.05f; temperature = 0.06f; shadowTint = V3(-0.02f, 0.018f, 0.01f); highlightTint = V3(0.035f, 0.015f, -0.015f)
+            },
+            make("市桥织江") {
+                exposure = 0.32f; contrast = -0.28f; shadows = 0.35f; saturation = -0.1f; fade = 0.2f; temperature = -0.04f; shadowTint = V3(-0.01f, 0.01f, 0.02f); highlightTint = V3(0.015f, 0.01f, 0.0f)
+            },
+            make("佐内正史") {
+                contrast = 0.18f; saturation = 0.1f; temperature = -0.05f; shadows = -0.05f; highlightTint = V3(0.0f, 0.008f, 0.012f)
+            },
+            make("植田正治") {
+                exposure = 0.15f; contrast = -0.02f; saturation = -0.35f; fade = 0.1f; temperature = 0.04f
+            },
+            make("木村伊兵卫") {
+                contrast = 0.08f; saturation = -0.12f; temperature = 0.05f; fade = 0.1f; highlightTint = V3(0.02f, 0.01f, -0.01f)
+            },
+            make("杉本博司") {
+                contrast = -0.02f; saturation = -0.45f; fade = 0.14f; temperature = -0.04f
+            },
+            make("郎静山") {
+                exposure = 0.2f; contrast = -0.08f; saturation = -0.35f; fade = 0.24f; temperature = 0.05f
+            },
+            make("侯孝贤") {
+                exposure = -0.06f; contrast = 0.02f; saturation = -0.1f; temperature = 0.08f; shadowTint = V3(-0.012f, 0.014f, 0.0f); highlightTint = V3(0.03f, 0.016f, -0.02f)
+            },
+            make("罗伯特·弗兰克") {
+                exposure = -0.1f; contrast = 0.04f; saturation = -0.25f; fade = 0.2f; temperature = 0.05f; shadowTint = V3(0.0f, 0.012f, -0.004f)
+            },
+            make("寇德卡", vignette = 0.25f) {
+                contrast = 0.4f; shadows = -0.25f; saturation = -0.3f; exposure = -0.08f
+            },
+            make("亚历克斯·韦伯") {
+                contrast = 0.45f; saturation = 0.3f; shadows = -0.35f; temperature = 0.06f
+            },
+            make("恩斯特·哈斯") {
+                contrast = 0.22f; saturation = 0.25f; shadows = -0.12f; temperature = 0.04f; highlightTint = V3(0.02f, 0.008f, -0.01f)
+            },
+            make("斯蒂芬·肖尔") {
+                exposure = 0.1f; contrast = -0.06f; saturation = -0.06f; fade = 0.08f
+            },
+            make("亚历克·索斯") {
+                contrast = -0.1f; saturation = -0.15f; temperature = -0.05f; fade = 0.12f
+            },
+            make("马丁·帕尔") {
+                exposure = 0.12f; contrast = 0.25f; saturation = 0.45f
+            },
+            make("保罗·罗维西", vignette = 0.25f) {
+                contrast = -0.12f; saturation = -0.28f; fade = 0.25f; temperature = 0.03f; shadowTint = V3(0.0f, 0.004f, 0.025f); highlightTint = V3(0.02f, 0.008f, 0.0f)
+            },
+            make("尤尔根·泰勒") {
+                exposure = 0.18f; contrast = 0.2f; saturation = 0.02f; temperature = -0.06f; highlights = 0.1f
+            },
+            make("托德·海多", vignette = 0.35f) {
+                exposure = -0.28f; contrast = -0.02f; saturation = -0.15f; temperature = -0.1f; fade = 0.15f; shadowTint = V3(-0.015f, 0.015f, 0.02f); highlightTint = V3(0.05f, 0.03f, -0.02f)
+            },
+            make("迈克尔·肯纳", vignette = 0.28f) {
+                exposure = 0.1f; contrast = -0.02f; saturation = -0.4f; fade = 0.15f; temperature = -0.1f; shadowTint = V3(0.0f, 0.004f, 0.02f)
+            },
+            make("丰塔纳") {
+                contrast = 0.28f; saturation = 0.5f; vibrance = 0.2f; shadows = -0.05f
+            },
+            make("古尔斯基") {
+                exposure = 0.1f; contrast = 0.02f; saturation = 0.05f; highlights = -0.1f
+            },
+            make("小津安二郎") {
+                contrast = -0.02f; saturation = -0.05f; temperature = 0.06f; fade = 0.1f; highlightTint = V3(0.02f, 0.012f, -0.012f)
+            },
+            make("是枝裕和") {
+                exposure = 0.12f; contrast = -0.14f; temperature = 0.06f; fade = 0.12f; saturation = -0.05f
+            },
+            make("库布里克") {
+                contrast = 0.12f; saturation = 0.02f; temperature = -0.06f; highlights = 0.05f
+            },
+            make("维伦纽瓦") {
+                exposure = -0.08f; contrast = -0.06f; saturation = -0.25f; temperature = 0.18f; fade = 0.12f; highlightTint = V3(0.05f, 0.02f, -0.03f)
+            },
     
     ) + cameraLooks + lightLooks).toMap()
 
