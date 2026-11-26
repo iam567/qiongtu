@@ -1,4 +1,5 @@
 import CoreImage
+import ImageIO
 import Photos
 import SwiftUI
 import UIKit
@@ -2118,6 +2119,7 @@ final class EditorModel {
             var out = OpCache.shared.image(ops, to: source, keep: false)
             out = out.transformed(by: CGAffineTransform(translationX: -out.extent.minX, y: -out.extent.minY))
             if let side = options.size.maxSide { out = Renderer.shared.downscaled(out, maxDimension: side) }
+            out = out.settingProperties(Self.cameraMetadata(source.properties, size: out.extent.size))
             let quality = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
             let context = Renderer.shared.context
             switch options.format {
@@ -2133,6 +2135,26 @@ final class EditorModel {
         return data
     }
 
+    /// 原片的拍摄信息（相机、镜头、曝光、拍摄时间），写进导出的文件。
+    /// 方向已经摆正，尺寸按成品改；位置信息不带出去。
+    nonisolated static func cameraMetadata(_ original: [String: Any], size: CGSize) -> [String: Any] {
+        var meta: [String: Any] = [kCGImagePropertyOrientation as String: 1]
+        if var exif = original[kCGImagePropertyExifDictionary as String] as? [String: Any] {
+            exif[kCGImagePropertyExifPixelXDimension as String] = Int(size.width.rounded())
+            exif[kCGImagePropertyExifPixelYDimension as String] = Int(size.height.rounded())
+            exif.removeValue(forKey: kCGImagePropertyExifSubjectArea as String)
+            meta[kCGImagePropertyExifDictionary as String] = exif
+        }
+        if let aux = original[kCGImagePropertyExifAuxDictionary as String] {
+            meta[kCGImagePropertyExifAuxDictionary as String] = aux
+        }
+        if var tiff = original[kCGImagePropertyTIFFDictionary as String] as? [String: Any] {
+            tiff[kCGImagePropertyTIFFOrientation as String] = 1
+            meta[kCGImagePropertyTIFFDictionary as String] = tiff
+        }
+        return meta
+    }
+
     /// 存进历史图库（打开了的话）。
     func addToHistory(_ data: Data, options: SaveOptions) async {
         guard HistoryStore.shared.enabled, let source else { return }
@@ -2146,7 +2168,10 @@ final class EditorModel {
             try await PHPhotoLibrary.shared().performChanges {
                 let creation = PHAssetResourceCreationOptions()
                 creation.uniformTypeIdentifier = options.format.typeIdentifier
-                PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: creation)
+                let request = PHAssetCreationRequest.forAsset()
+                // 文件里带着原片的拍摄时间；相册里仍排在最新，方便马上找到。
+                request.creationDate = Date()
+                request.addResource(with: .photo, data: data, options: creation)
             }
             await addToHistory(data, options: options)
             return true
