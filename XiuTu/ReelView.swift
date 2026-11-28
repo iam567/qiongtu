@@ -508,9 +508,12 @@ struct ReelView: View {
     private var modelRow: some View {
         HStack(spacing: 8) {
             Menu {
-                ForEach(model.capability.models.filter { (!kind.needsLastFrame || $0.lastField != nil) && (kind != .videoRemake || ($0.videosField != nil && $0.maxVideos > 0)) && (!model.isFilm || ($0.imagesField != nil && !$0.needsVideo)) }) { m in
+                // 你的账户用不了的排到后面、标出来。
+                let usable = model.capability.models.filter { (!kind.needsLastFrame || $0.lastField != nil) && (kind != .videoRemake || ($0.videosField != nil && $0.maxVideos > 0)) && (!model.isFilm || ($0.imagesField != nil && !$0.needsVideo)) }
+                ForEach(usable.filter { !hf.unavailable($0.id) } + usable.filter { hf.unavailable($0.id) }) { m in
                     Button { hf.setModel(m.id, for: model.capability) } label: {
-                        if hf.modelID(model.capability) == m.id { Label(m.title, systemImage: "checkmark") } else { Text(m.title) }
+                        let name = hf.unavailable(m.id) ? m.title + "（账户不可用）" : m.title
+                        if hf.modelID(model.capability) == m.id { Label(name, systemImage: "checkmark") } else { Text(name) }
                     }
                 }
                 Divider()
@@ -1037,16 +1040,37 @@ struct HiggsfieldSettingsView: View {
                 Text("Higgsfield API Key")
             }
 
+            Section {
+                Button {
+                    Task { await hf.checkAllModels() }
+                } label: {
+                    HStack {
+                        Text("检查哪些模型能用")
+                        Spacer()
+                        if hf.checkingModels { ProgressView() }
+                    }
+                }
+                .disabled(!hf.isConfigured || hf.checkingModels)
+            } footer: {
+                if !hf.availability.isEmpty {
+                    Text("能用 \(hf.availability.values.filter { $0 }.count) 个 · 账户不可用 \(hf.availability.values.filter { !$0 }.count) 个")
+                }
+            }
+
             ForEach(HFCapability.allCases) { cap in
                 Section {
                     ForEach(cap.models) { m in
                         Button { hf.setModel(m.id, for: cap) } label: {
                             HStack {
                                 VStack(alignment: .leading, spacing: 3) {
-                                    Text(m.title).foregroundStyle(.white)
+                                    Text(m.title).foregroundStyle(hf.unavailable(m.id) ? Theme.dim : .white)
                                     Text(m.note.isEmpty ? m.id : "\(m.note) · \(m.id)").font(.caption).foregroundStyle(Theme.dim)
                                 }
                                 Spacer()
+                                if let ok = hf.availability[m.id] {
+                                    Text(ok ? "能用" : "账户不可用").font(.caption2)
+                                        .foregroundStyle(ok ? Color.green : Color.orange)
+                                }
                                 if hf.modelID(cap) == m.id { Image(systemName: "checkmark").foregroundStyle(Theme.accent) }
                             }
                         }

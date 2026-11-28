@@ -75,6 +75,25 @@ struct HFModel: Identifiable, Equatable {
         return nil
     }
 
+    /// 检查能不能用时发的最简单的一份（估价不收费）。
+    var probeBody: [String: Any] {
+        var b: [String: Any] = extra
+        b["prompt"] = "A calm cinematic shot of a city street at dusk."
+        let sample = "https://example.com/frame.jpg"
+        switch capability {
+        case .frames: b[firstField] = sample
+        case .reference:
+            if let f = imagesField { b[f] = [sample] }
+            if needsVideo, let f = videosField { b[f] = ["https://example.com/clip.mp4"] }
+        case .text: break
+        case .videoEdit:
+            if let f = sourceField { b[f] = sourceArray ? ["https://example.com/clip.mp4"] as Any : "https://example.com/clip.mp4" as Any }
+            else if let f = videosField { b[f] = ["https://example.com/clip.mp4"] }
+        }
+        if sourceField == nil { b["duration"] = max(minSeconds, min(5, maxSeconds)) }
+        return b
+    }
+
     /// 不选时用的那一档。
     var defaultResolution: String? {
         guard let o = resolutionOptions else { return nil }
@@ -274,6 +293,34 @@ final class HFSettings {
         UserDefaults.standard.set(id, forKey: capability.defaultsKey)
     }
 
+    /// 你的账户能不能用每个模型（检查过的才有）：true 能用，false 账户不可用。
+    private(set) var availability: [String: Bool] = UserDefaults.standard.dictionary(forKey: "hfAvailability") as? [String: Bool] ?? [:]
+    var checkingModels = false
+
+    func markAvailable(_ id: String, _ ok: Bool) {
+        availability[id] = ok
+        if Self.mock { return }
+        UserDefaults.standard.set(availability, forKey: "hfAvailability")
+    }
+
+    /// 账户不可用的（检查过、被 Higgsfield 拒了的）。
+    func unavailable(_ id: String) -> Bool { availability[id] == false }
+
+    /// 用免费的估价接口把每个模型问一遍：哪些你的账户能用。
+    func checkAllModels() async {
+        guard let client, !checkingModels else { return }
+        checkingModels = true
+        defer { checkingModels = false }
+        var seen = Set<String>()
+        for model in HFModel.builtin where seen.insert(model.id).inserted {
+            switch await client.check(model.id, model.probeBody) {
+            case .success: markAvailable(model.id, true)
+            case .rejected(let why): markAvailable(model.id, !HFClient.isUnavailable(why))
+            case .unknown: break
+            }
+        }
+    }
+
     /// 每个型号选的清晰度（记住上次的）。
     private(set) var resolutions: [String: String] = UserDefaults.standard.dictionary(forKey: "hfResolution") as? [String: String] ?? [:]
 
@@ -314,6 +361,11 @@ struct HFClient: Sendable {
     /// 控制台给的整串 Key。
     let key: String
     var base = "https://api.higgsfield.ai"
+
+    /// 这条拒绝是不是"你的账户用不了这个模型"。
+    static func isUnavailable(_ text: String) -> Bool {
+        text.contains("账户现在用不了") || text.contains("找不到这个模型") || text.lowercased().contains("model_unavailable")
+    }
 
     struct Failure: Error, LocalizedError {
         let text: String
@@ -382,6 +434,8 @@ struct HFClient: Sendable {
         if detail.isEmpty { detail = String(data: data.prefix(300), encoding: .utf8) ?? "" }
         switch status {
         case 401: return "Higgsfield 的 API Key 不对，重新复制一遍完整的 Key 再试。"
+        case 403 where detail.lowercased().contains("unavailable") || detail.lowercased().contains("not allowed") || detail.lowercased().contains("access"):
+            return "你的 Higgsfield 账户现在用不了这个模型（\(detail)）。换一个模型，或者到 Higgsfield 控制台看看要不要开通。"
         case 403:
             let low = detail.lowercased()
             if low.contains("balance") || low.contains("insufficient") || low.contains("fund") || low.contains("credit") {

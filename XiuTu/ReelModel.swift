@@ -1004,9 +1004,11 @@ final class ReelModel {
         switch await client.check(model.id, probe()) {
         case .success(let one):
             estimate = one.map { $0 * count }
+            if hf.availability[model.id] != true { hf.markAvailable(model.id, true) }
         case .rejected(let why):
             estimate = nil
             rejected = why
+            if HFClient.isUnavailable(why) { hf.markAvailable(model.id, false) }
             secondEstimates = [:]
             resolutionEstimates = [:]
             return
