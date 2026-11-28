@@ -483,7 +483,6 @@ struct ReelView: View {
         let lines: [(String, Color)] = {
             guard !model.running else { return [] }
             var out: [(String, Color)] = []
-            if let why = model.unsupported ?? model.rejected.map({ "\(model.hfModel.title)：\($0)" }) { out.append((why, Color(red: 1, green: 0.45, blue: 0.4))) }
             if let note = model.note { out.append((note, Theme.accent)) }
             if let seg = model.currentSegment, seg.status == .failed, let why = seg.error { out.append(("这一段：\(why)", Color(red: 1, green: 0.45, blue: 0.4))) }
             if let error = model.error, model.note == nil { out.append((error, Color(red: 1, green: 0.45, blue: 0.4))) }
@@ -875,6 +874,14 @@ struct ReelView: View {
                 }
             }
         } else {
+            // 按钮为什么不能点：就写在按钮上面。
+            if let why = model.unsupported ?? model.rejected.map({ "\(model.hfModel.title) 用不了：\($0)" }) {
+                Text(why)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color(red: 1, green: 0.45, blue: 0.4))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             let count = model.plan().count
             HStack(spacing: 10) {
                 if !model.segments.isEmpty, model.output == nil, model.keptCount > 0 {

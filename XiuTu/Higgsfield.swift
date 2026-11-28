@@ -207,9 +207,17 @@ final class HFSettings {
         return false
         #endif
     }
-    private(set) var modelIDs: [HFCapability: String] = Dictionary(uniqueKeysWithValues: HFCapability.allCases.map {
-        ($0, UserDefaults.standard.string(forKey: $0.defaultsKey) ?? $0.models[0].id)
-    })
+    private(set) var modelIDs: [HFCapability: String] = {
+        var ids = Dictionary(uniqueKeysWithValues: HFCapability.allCases.map {
+            ($0, UserDefaults.standard.string(forKey: $0.defaultsKey) ?? $0.models[0].id)
+        })
+        #if DEBUG
+        // 调试：XIUTU_HF_MODEL=reference=sand/magi-2/reference-to-video 指定某一类用哪个模型。
+        if let pair = ProcessInfo.processInfo.environment["XIUTU_HF_MODEL"]?.split(separator: "=", maxSplits: 1),
+           pair.count == 2, let cap = HFCapability(rawValue: String(pair[0])) { ids[cap] = String(pair[1]) }
+        #endif
+        return ids
+    }()
     /// 测试连接有没有通过。
     private(set) var verified = UserDefaults.standard.bool(forKey: "hfVerified")
     private(set) var spent = UserDefaults.standard.double(forKey: "hfSpent")
@@ -313,6 +321,8 @@ struct HFClient: Sendable {
         var status = 0
         /// 生成本身失败了（没有扣费），可以再试一次。
         var generationFailed = false
+        /// 参数校验报的每一条：哪个字段、什么问题（自动改参数用）。
+        var fields: [HFFieldError] = []
         var errorDescription: String? { text }
         /// 服务器临时出错、排队满：等一会儿再试就行。
         var transient: Bool { status >= 500 || status == 429 || status == 423 }
@@ -351,7 +361,9 @@ struct HFClient: Sendable {
         let (data, response) = try await URLSession.shared.data(for: r)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
-        guard (200..<300).contains(status) else { throw Failure(text: Self.explain(status, body, data), status: status) }
+        guard (200..<300).contains(status) else {
+            throw Failure(text: Self.explain(status, body, data), status: status, fields: HFFieldError.parse(body))
+        }
         return body
     }
 
@@ -360,7 +372,13 @@ struct HFClient: Sendable {
         var detail = ""
         if let d = body["detail"] as? String { detail = d }
         else if let d = body["detail"] as? [String: Any] { detail = d["message"] as? String ?? "" }
-        else if let list = body["detail"] as? [[String: Any]] { detail = list.compactMap { $0["msg"] as? String }.joined(separator: "；") }
+        else if let list = body["detail"] as? [[String: Any]] {
+            detail = list.compactMap { e -> String? in
+                guard let msg = e["msg"] as? String else { return nil }
+                let field = ((e["loc"] as? [Any])?.last).map { "\($0)" } ?? ""
+                return field.isEmpty || field == "body" ? msg : "\(field)：\(msg)"
+            }.joined(separator: "；")
+        }
         if detail.isEmpty { detail = String(data: data.prefix(300), encoding: .utf8) ?? "" }
         switch status {
         case 401: return "Higgsfield 的 API Key 不对，重新复制一遍完整的 Key 再试。"
@@ -413,10 +431,13 @@ struct HFClient: Sendable {
 
     /// 提交生成，返回查进度的地址。
     func submit(_ endpoint: String, _ body: [String: Any]) async throws -> String {
-        var r = try request(endpoint, json: body)
-        // 同一个 Idempotency-Key 重发不会重复扣费（文档：超时、5xx 后用同一个 Key 重发）。
-        r.setValue(UUID().uuidString, forHTTPHeaderField: "Idempotency-Key")
-        let info = try await retrying { try await send(r) }
+        // 字段对不上被拒（不扣费）：按报错自动改了再提交。
+        let info = try await HFAdapter.adapting(endpoint, body) { b in
+            var r = try request(endpoint, json: b)
+            // 同一个 Idempotency-Key 重发不会重复扣费（文档：超时、5xx 后用同一个 Key 重发）。
+            r.setValue(UUID().uuidString, forHTTPHeaderField: "Idempotency-Key")
+            return try await retrying { try await send(r) }
+        }
         if let url = info["status_url"] as? String { return url }
         if let id = info["request_id"] as? String { return base + "/requests/\(id)/status" }
         throw Failure(text: "Higgsfield 没有返回任务编号。")
@@ -432,16 +453,18 @@ struct HFClient: Sendable {
 
     /// 用估价接口（不收费）先试一下：参数不对、模型不存在会在这里就被拒。
     func check(_ endpoint: String, _ body: [String: Any]) async -> Check {
-        guard let r = try? request("estimate/" + endpoint, json: body),
-              let (data, response) = try? await URLSession.shared.data(for: r) else { return .unknown }
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        let info = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
-        if (200..<300).contains(status) {
+        // 估价不收费：字段对不上就按报错自动改，试通了记住，正式提交也照这样发。
+        do {
+            let info = try await HFAdapter.adapting(endpoint, body) { b in
+                try await send(try request("estimate/" + endpoint, json: b))
+            }
             if let s = info["usd"] as? String { return .success(Double(s)) }
             return .success(info["usd"] as? Double)
+        } catch let f as Failure where [400, 401, 403, 404, 422, 423].contains(f.status) {
+            return .rejected(f.text)
+        } catch {
+            return .unknown
         }
-        if [400, 401, 403, 404, 422, 423].contains(status) { return .rejected(Self.explain(status, info, data)) }
-        return .unknown
     }
 
     /// 等到出结果，返回视频地址。progress 会收到 queued / in_progress。
@@ -487,5 +510,147 @@ struct HFClient: Sendable {
     func cancel(_ statusURL: String) async {
         let url = statusURL.replacingOccurrences(of: "/status", with: "/cancel")
         _ = try? await send(try request(url, json: [:]))
+    }
+}
+
+/// 参数校验报的一条：哪个字段、什么问题、允许的范围。
+struct HFFieldError: Sendable {
+    let field: String
+    let type: String
+    let message: String
+    /// 允许的最大 / 最小值（le / ge / lt / gt）。
+    let upper: Double?
+    let lower: Double?
+
+    static func parse(_ body: [String: Any]) -> [HFFieldError] {
+        guard let list = body["detail"] as? [[String: Any]] else { return [] }
+        return list.compactMap { e in
+            guard let loc = e["loc"] as? [Any], let last = loc.last else { return nil }
+            let ctx = e["ctx"] as? [String: Any]
+            func num(_ k: String) -> Double? { (ctx?[k] as? NSNumber)?.doubleValue }
+            return HFFieldError(field: "\(last)", type: (e["type"] as? String) ?? "", message: (e["msg"] as? String) ?? "",
+                                upper: num("le") ?? num("lt").map { $0 - 1 } ?? num("max_length"), lower: num("ge") ?? num("gt").map { $0 + 1 })
+        }
+    }
+
+    /// 报错里列出的允许值（"Input should be '720p' or '1080p'"、"5 or 10"）。
+    var allowed: [String] {
+        let quoted = message.components(separatedBy: "'").enumerated().filter { $0.offset % 2 == 1 }.map(\.element)
+        if !quoted.isEmpty { return quoted }
+        guard let range = message.range(of: "should be") else { return [] }
+        return message[range.upperBound...].components(separatedBy: CharacterSet(charactersIn: " ,").union(.letters).subtracting(CharacterSet(charactersIn: "0123456789.")))
+            .filter { Double($0) != nil }
+    }
+}
+
+/// 模型的字段名、取值对不上时自动摸索：按 Higgsfield 的报错（缺什么、多了什么、值不允许）改了再试，
+/// 试通了按型号记住（以后直接这么发）。被拒的请求不扣费。
+enum HFAdapter {
+    private static let storeKey = "hfFieldMap"
+
+    /// 记住的改名：原字段 → 新字段（"" = 这个型号不要这个字段；末尾 "!" = 要单个值不要数组）。
+    private static func map(_ id: String) -> [String: String] {
+        (UserDefaults.standard.dictionary(forKey: storeKey) as? [String: [String: String]])?[id] ?? [:]
+    }
+
+    private static func save(_ id: String, _ map: [String: String]) {
+        guard !HFSettings.mockFlag else { return }
+        var all = UserDefaults.standard.dictionary(forKey: storeKey) as? [String: [String: String]] ?? [:]
+        all[id] = map
+        UserDefaults.standard.set(all, forKey: storeKey)
+    }
+
+    static func apply(_ body: [String: Any], id: String) -> [String: Any] {
+        var b = body
+        for (from, to) in map(id) {
+            guard let value = b.removeValue(forKey: from) else { continue }
+            if to.isEmpty { continue }
+            let single = to.hasSuffix("!"), key = single ? String(to.dropLast()) : to
+            b[key] = single ? ((value as? [Any])?.first ?? value) : value
+        }
+        return b
+    }
+
+    static func adapting(_ id: String, _ body: [String: Any], _ attempt: ([String: Any]) async throws -> [String: Any]) async throws -> [String: Any] {
+        var b = apply(body, id: id)
+        var learned = map(id)
+        var pool: [String: Any] = [:]
+        for round in 0..<6 {
+            do {
+                let out = try await attempt(b)
+                if round > 0 { save(id, learned) }
+                return out
+            } catch let f as HFClient.Failure where (f.status == 422 || f.status == 400) && !f.fields.isEmpty && round < 5 {
+                guard fix(&b, pool: &pool, learned: &learned, errors: f.fields) else { throw f }
+            }
+        }
+        throw HFClient.Failure(text: "参数一直对不上，这个模型暂时用不了。")
+    }
+
+    /// 按报错改一轮；改不动就返回 false。
+    private static func fix(_ b: inout [String: Any], pool: inout [String: Any], learned: inout [String: String], errors: [HFFieldError]) -> Bool {
+        var changed = false
+        // 先去掉不认的字段，值留着给缺的字段用。
+        for e in errors where e.type.contains("extra") || e.message.lowercased().contains("not permitted") {
+            if let v = b.removeValue(forKey: e.field) {
+                pool[e.field] = v
+                if learned[e.field] == nil { learned[e.field] = "" }
+                changed = true
+            }
+        }
+        for e in errors {
+            let f = e.field, low = f.lowercased()
+            if e.type.contains("missing") {
+                // 缺的字段：从去掉的、或者现有的同类字段里找值。
+                let kind = low.contains("video") ? "video" : (low.contains("image") || low.contains("frame") || low.contains("ref") ? "image" : (low.contains("prompt") || low.contains("text") ? "prompt" : ""))
+                guard !kind.isEmpty else { continue }
+                let candidates = (Array(pool.keys) + Array(b.keys)).filter { k in
+                    let l = k.lowercased()
+                    return k != f && (kind == "prompt" ? l.contains("prompt") : l.contains(kind))
+                }
+                guard let from = candidates.first, let value = pool.removeValue(forKey: from) ?? b.removeValue(forKey: from) else { continue }
+                let single = !(low.hasSuffix("s") || low.hasSuffix("urls")) && value is [Any]
+                b[f] = single ? ((value as? [Any])?.first ?? value) : value
+                learned[from] = single ? f + "!" : f
+                changed = true
+            } else if e.type.contains("list_type"), let v = b[f], !(v is [Any]) {
+                b[f] = [v]
+                changed = true
+            } else if e.type.contains("string_type") || e.type.contains("url_type"), let v = b[f] as? [Any], let first = v.first {
+                b[f] = first
+                changed = true
+            } else if e.type.contains("literal") || e.type.contains("enum") {
+                // 值不在允许的里面：挑最接近的一个。
+                let options = e.allowed
+                guard !options.isEmpty else { continue }
+                if let current = (b[f] as? NSNumber)?.doubleValue ?? (b[f] as? String).flatMap(Double.init) {
+                    let nums = options.compactMap(Double.init)
+                    if let best = nums.min(by: { abs($0 - current) < abs($1 - current) }) {
+                        b[f] = b[f] is String ? String(Int(best)) as Any : Int(best) as Any
+                        changed = true
+                        continue
+                    }
+                }
+                b[f] = options[0]
+                changed = true
+            } else if let text = b[f] as? String, let limit = e.upper, e.type.contains("too_long") {
+                // 文字太长：截短。
+                b[f] = String(text.prefix(Int(limit)))
+                changed = true
+            } else if let v = (b[f] as? NSNumber)?.doubleValue, e.upper != nil || e.lower != nil {
+                // 数值超出范围：夹到范围里。
+                var x = v
+                if let u = e.upper { x = min(x, u) }
+                if let l = e.lower { x = max(x, l) }
+                b[f] = Int(x)
+                changed = true
+            } else if b[f] != nil, !e.type.contains("missing"), low != "prompt", !low.contains("image"), !low.contains("video") {
+                // 别的不认：去掉这个字段试试。
+                pool[f] = b.removeValue(forKey: f)
+                if learned[f] == nil { learned[f] = "" }
+                changed = true
+            }
+        }
+        return changed
     }
 }
