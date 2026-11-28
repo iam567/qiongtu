@@ -21,6 +21,31 @@ import androidx.compose.ui.graphics.vector.ImageVector
 fun sym(name: String): ImageVector = SYMBOLS[name] ?: Icons.Filled.Circle
 
 private val SYMBOLS: Map<String, ImageVector> = mapOf(
+    // 题材优化
+    "airplane" to Icons.Filled.Flight,
+    "basket" to Icons.Filled.ShoppingBasket,
+    "beach.umbrella" to Icons.Filled.BeachAccess,
+    "birthday.cake" to Icons.Filled.Cake,
+    "briefcase" to Icons.Filled.Work,
+    "building" to Icons.Filled.Apartment,
+    "building.columns" to Icons.Filled.AccountBalance,
+    "cup.and.saucer" to Icons.Filled.Coffee,
+    "dog" to Icons.Filled.Pets,
+    "figure.and.child.holdinghands" to Icons.Filled.FamilyRestroom,
+    "fish" to Icons.Filled.SetMeal,
+    "flame" to Icons.Filled.LocalFireDepartment,
+    "graduationcap" to Icons.Filled.School,
+    "house" to Icons.Filled.Home,
+    "person.3" to Icons.Filled.Groups,
+    "rectangle.3.group" to Icons.Filled.ViewQuilt,
+    "sofa" to Icons.Filled.Weekend,
+    "sportscourt" to Icons.Filled.SportsSoccer,
+    "storefront" to Icons.Filled.Storefront,
+    "takeoutbag.and.cup.and.straw" to Icons.Filled.LocalDrink,
+    "wineglass" to Icons.Filled.WineBar,
+    "figure.hiking" to Icons.Filled.Hiking,
+    "signpost.right" to Icons.Filled.Signpost,
+    "tram" to Icons.Filled.Tram,
     // 通用
     "chevron.left" to Icons.AutoMirrored.Filled.ArrowBack,
     "chevron.right" to Icons.AutoMirrored.Filled.ArrowForwardIos,
