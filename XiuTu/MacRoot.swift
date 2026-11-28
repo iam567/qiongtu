@@ -413,6 +413,8 @@ struct MacStartView: View {
     private let history = HistoryStore.shared
     private let settings = AISettings.shared
     @State private var saved: String?
+    /// 侧栏里 AI Reels 展开着没有（记住上次的）。
+    @AppStorage("sidebarReelsOpen") private var reelsOpen = true
 
     var body: some View {
         HStack(spacing: 0) {
@@ -457,6 +459,9 @@ struct MacStartView: View {
             }
             .buttonStyle(.plain)
             .help("打开 ⌘O")
+            // 中间这一段放不下就在里面滚动，顶上的"打开"和底下的设置一直看得到。
+            ScrollView(.vertical, showsIndicators: true) {
+            VStack(alignment: .leading, spacing: 8) {
             sideButton("RAW 冲洗…", symbol: "camera.aperture") { onOpen(.raw) }
             sideButton("拼接截图…", symbol: "rectangle.stack") { onOpen(.stitch) }
             Rectangle().fill(MacTheme.line).frame(height: 1).padding(.vertical, 8)
@@ -466,8 +471,23 @@ struct MacStartView: View {
             sideButton("统一风格", symbol: "square.stack.3d.down.right") { onPage(.batch(nil)) }
             sideButton("批量换衣服", symbol: "hanger") { onPage(.outfits) }
             Rectangle().fill(MacTheme.line).frame(height: 1).padding(.vertical, 8)
-            Text("AI Reels").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.dim)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 10).padding(.bottom, 2)
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) { reelsOpen.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Text("AI Reels").font(.system(size: 11, weight: .semibold))
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .rotationEffect(.degrees(reelsOpen ? 90 : 0))
+                }
+                .foregroundStyle(Theme.dim)
+                .padding(.horizontal, 10)
+                .frame(height: 22)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if reelsOpen {
             ForEach(ReelKind.Group.allCases) { group in
                 Text(group.title).font(.system(size: 10)).foregroundStyle(Theme.dim.opacity(0.8))
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 10).padding(.top, 2)
@@ -475,10 +495,15 @@ struct MacStartView: View {
                     sideButton(kind.title, symbol: kind.symbol) { onPage(.reel(kind)) }
                 }
             }
+            }
             Rectangle().fill(MacTheme.line).frame(height: 1).padding(.vertical, 8)
             sideButton(history.hasPassword ? "历史图库（已加密）" : "历史图库", symbol: "photo.stack", action: onHistory)
             sideButton("满意脸型", symbol: "star") { onPage(.faces) }
-            Spacer()
+            }
+            .padding(.vertical, 2)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxHeight: .infinity)
             Button(action: onSettings) {
                 HStack(spacing: 10) {
                     Image(systemName: "sparkles").foregroundStyle(Theme.accent)
@@ -521,9 +546,18 @@ struct MacStartView: View {
         .buttonStyle(MacHoverStyle())
     }
 
+    /// 调试：截图检查侧栏时不显示最近的照片。
+    private static var hideRecent: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["XIUTU_HIDE_RECENT"] != nil
+        #else
+        return false
+        #endif
+    }
+
     @ViewBuilder
     private var recent: some View {
-        let items = history.hasPassword ? [] : Array(history.items.prefix(24))
+        let items = history.hasPassword || Self.hideRecent ? [] : Array(history.items.prefix(24))
         if items.isEmpty {
             Button { onOpen(.open) } label: {
                 VStack(spacing: 14) {
