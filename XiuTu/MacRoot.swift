@@ -468,8 +468,12 @@ struct MacStartView: View {
             Rectangle().fill(MacTheme.line).frame(height: 1).padding(.vertical, 8)
             Text("AI Reels").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.dim)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 10).padding(.bottom, 2)
-            ForEach(ReelKind.allCases) { kind in
-                sideButton(kind.title, symbol: kind.symbol) { onPage(.reel(kind)) }
+            ForEach(ReelKind.Group.allCases) { group in
+                Text(group.title).font(.system(size: 10)).foregroundStyle(Theme.dim.opacity(0.8))
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 10).padding(.top, 2)
+                ForEach(group.kinds) { kind in
+                    sideButton(kind.title, symbol: kind.symbol) { onPage(.reel(kind)) }
+                }
             }
             Rectangle().fill(MacTheme.line).frame(height: 1).padding(.vertical, 8)
             sideButton(history.hasPassword ? "历史图库（已加密）" : "历史图库", symbol: "photo.stack", action: onHistory)
@@ -617,8 +621,12 @@ struct MacCommands: Commands {
             Button("漫画人生") { MacSession.shared.page = .manga }
             Button("统一风格") { MacSession.shared.page = .batch(nil) }
             Menu("AI Reels") {
-                ForEach(ReelKind.allCases) { kind in
-                    Button(kind.title) { MacSession.shared.page = .reel(kind) }
+                ForEach(ReelKind.Group.allCases) { group in
+                    Section(group.title) {
+                        ForEach(group.kinds) { kind in
+                            Button(kind.title) { MacSession.shared.page = .reel(kind) }
+                        }
+                    }
                 }
             }
             Button("批量换衣服") { MacSession.shared.page = .outfits }

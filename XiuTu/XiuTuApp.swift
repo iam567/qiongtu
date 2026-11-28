@@ -254,8 +254,14 @@ struct HomeView: View {
                         .foregroundStyle(Theme.dim)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.top, 8)
-                    ForEach(ReelKind.allCases) { kind in
-                        featureButton(symbol: kind.symbol, title: kind.title, subtitle: kind.subtitle) { startReel(kind) }
+                    ForEach(ReelKind.Group.allCases) { group in
+                        Text(group.title)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Theme.dim.opacity(0.8))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        ForEach(group.kinds) { kind in
+                            featureButton(symbol: kind.symbol, title: kind.title, subtitle: kind.subtitle) { startReel(kind) }
+                        }
                     }
                     featureButton(symbol: history.hasPassword ? "lock.fill" : "photo.stack", title: "历史图库",
                                   subtitle: "\(history.items.count) 张", action: startHistory)

@@ -1,5 +1,7 @@
 import AVKit
+import PhotosUI
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// AI Reels 的一页：照片转场 / 运镜混剪 / 修图前后。
 struct ReelView: View {
@@ -10,6 +12,9 @@ struct ReelView: View {
     @State private var picking = false
     @State private var pickingFiles = false
     @State private var pickingFolder = false
+    @State private var pickingVideos = false
+    @State private var pickedVideos: [PhotosPickerItem] = []
+    @FocusState private var typing: Bool
     @State private var showSettings = false
     @State private var toast: String?
     private let hf = HFSettings.shared
@@ -80,6 +85,23 @@ struct ReelView: View {
                 Color.clear.fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.image], allowsMultipleSelection: true) { result in
                     if case .success(let urls) = result { model.add(urls: urls) }
                 }
+                Color.clear.fileImporter(isPresented: $pickingVideos, allowedContentTypes: [.movie], allowsMultipleSelection: true) { result in
+                    if case .success(let urls) = result { model.addVideos(urls) }
+                }
+            } else {
+                Color.clear.photosPicker(isPresented: $pickingVideos, selection: $pickedVideos, maxSelectionCount: 10, matching: .videos)
+            }
+        }
+        .onChange(of: pickedVideos) {
+            let items = pickedVideos
+            guard !items.isEmpty else { return }
+            pickedVideos = []
+            Task {
+                var urls: [URL] = []
+                for item in items {
+                    if let movie = try? await item.loadTransferable(type: PickedMovie.self) { urls.append(movie.url) }
+                }
+                model.addVideos(urls)
             }
         }
         .onDrop(of: [.fileURL, .image], isTargeted: nil) { providers in
@@ -99,6 +121,16 @@ struct ReelView: View {
             }
             #endif
         }
+        #if DEBUG
+        .onAppear {
+            let env = ProcessInfo.processInfo.environment
+            if let t = env["XIUTU_REEL_TEXT"] { model.text = t }
+            if let v = env["XIUTU_REEL_VIDEO"] { model.addVideos([URL(fileURLWithPath: v)]) }
+            if env["XIUTU_AUTORUN"] != nil, kind == .text {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { model.start() }
+            }
+        }
+        #endif
         .task(id: estimateKey) {
             try? await Task.sleep(nanoseconds: 400_000_000)
             await model.refreshEstimate()
@@ -106,7 +138,7 @@ struct ReelView: View {
     }
 
     private var estimateKey: String {
-        "\(model.photos.count)|\(model.seconds)|\(model.aspect.rawValue)|\(hf.modelID)|\(hf.isConfigured)"
+        "\(model.photos.count)|\(model.videos.count)|\(model.seconds)|\(model.aspect.rawValue)|\(hf.modelID(kind.capability))|\(hf.isConfigured)|\(hf.apiKey.count)"
     }
 
     private var topBar: some View {
@@ -150,6 +182,13 @@ struct ReelView: View {
                 .scaledToFit()
                 .padding(16)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if kind == .text {
+            Image(systemName: kind.symbol)
+                .font(.system(size: 50, weight: .light))
+                .foregroundStyle(Theme.dim)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture { typing = true }
         } else {
             Button { pickPhotos() } label: {
                 VStack(spacing: 14) {
@@ -168,6 +207,13 @@ struct ReelView: View {
 
     private var panel: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if let why = model.unsupported ?? model.rejected.map({ "\(model.hfModel.title)：\($0)" }), !model.running {
+                Text(why)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color(red: 1, green: 0.45, blue: 0.4))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             if let error = model.error {
                 Text(error)
                     .font(.system(size: 12))
@@ -175,8 +221,18 @@ struct ReelView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            photos
-            if !model.segments.isEmpty { segments }
+            if kind != .text { photos }
+            if kind.usesVideos { videos }
+            if kind.single {
+                TextField(kind == .videoRemake ? "想怎么改（可以不写）" : "想要什么样的视频", text: $model.text, axis: .vertical)
+                    .lineLimit(2...5)
+                    .focused($typing)
+                    .font(.system(size: 14))
+                    .padding(10)
+                    .background(Theme.chip, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .disabled(model.running)
+            }
+            if !model.segments.isEmpty, !kind.single { segments }
             if kind != .beforeAfter {
                 HScroll {
                     HRow(spacing: 8) {
@@ -193,7 +249,7 @@ struct ReelView: View {
                         Chip(title: a.title, selected: model.aspect == a) { model.aspect = a }
                     }
                     ForEach(model.secondChoices, id: \.self) { s in
-                        Chip(title: "每段 \(s) 秒", selected: model.seconds == s) { model.seconds = s }
+                        Chip(title: kind.single ? "\(s) 秒" : "每段 \(s) 秒", selected: model.seconds == s) { model.seconds = s }
                     }
                 }
             }
@@ -204,7 +260,7 @@ struct ReelView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .onAppear { clampSeconds() }
-        .onChange(of: hf.modelID) { clampSeconds() }
+        .onChange(of: hf.modelID(kind.capability)) { clampSeconds() }
     }
 
     private func clampSeconds() {
@@ -215,9 +271,9 @@ struct ReelView: View {
     private var modelRow: some View {
         HStack(spacing: 8) {
             Menu {
-                ForEach(HFModel.builtin) { m in
-                    Button { hf.setModel(m.id) } label: {
-                        if hf.modelID == m.id { Label(m.title, systemImage: "checkmark") } else { Text(m.title) }
+                ForEach(kind.capability.models.filter { (!kind.needsLastFrame || $0.lastField != nil) && (kind != .videoRemake || ($0.videosField != nil && $0.maxVideos > 0)) }) { m in
+                    Button { hf.setModel(m.id, for: kind.capability) } label: {
+                        if hf.modelID(kind.capability) == m.id { Label(m.title, systemImage: "checkmark") } else { Text(m.title) }
                     }
                 }
                 Divider()
@@ -225,7 +281,7 @@ struct ReelView: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "film").font(.system(size: 12))
-                    Text(hf.model.title).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                    Text(model.hfModel.title).font(.system(size: 13, weight: .medium)).lineLimit(1)
                     Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
                 }
                 .foregroundStyle(.white)
@@ -283,8 +339,34 @@ struct ReelView: View {
         }
     }
 
+    private var videos: some View {
+        HScroll {
+            HRow(alignment: .top, spacing: 10) {
+                tile(title: "添加视频", selected: false) {
+                    ZStack {
+                        Theme.chip
+                        Image(systemName: "video.badge.plus").font(.system(size: 20, weight: .semibold)).foregroundStyle(.white)
+                    }
+                } action: { pickingVideos = true }
+                .disabled(model.running)
+                ForEach(Array(model.videos.enumerated()), id: \.element.id) { index, clip in
+                    tile(title: "视频 \(index + 1)", selected: false) {
+                        ZStack {
+                            if let image = clip.preview { Image(uiImage: image).resizable().scaledToFill() } else { Theme.chip }
+                            Image(systemName: "play.circle.fill").font(.system(size: 20)).foregroundStyle(.white.opacity(0.9))
+                        }
+                    } action: {}
+                    .contextMenu { Button("移除", role: .destructive) { model.remove(clip.id) } }
+                    .disabled(model.running)
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
     private func photoTitle(_ index: Int) -> String {
         if kind == .beforeAfter { return index == 0 ? "原图" : "修好的" }
+        if kind.usesVideos { return "参考 \(index + 1)" }
         return "\(index + 1)"
     }
 
@@ -384,7 +466,7 @@ struct ReelView: View {
                     }
                     .buttonStyle(.plain)
                 }
-                if let seg = model.currentSegment, seg.status == .done || seg.status == .failed {
+                if !kind.single, let seg = model.currentSegment, seg.status == .done || seg.status == .failed {
                     Button { model.redo(seg.id) } label: {
                         Text("重新生成这一段")
                             .font(.system(size: 14, weight: .semibold))
@@ -396,7 +478,8 @@ struct ReelView: View {
                     .buttonStyle(.plain)
                 }
                 Button { model.start() } label: {
-                    Text(model.segments.isEmpty ? "生成视频（\(count) 段）" : "全部重新生成")
+                    Text(kind.single ? (model.output == nil ? "生成视频" : "再生成一条")
+                         : (model.segments.isEmpty ? "生成视频（\(count) 段）" : "全部重新生成"))
                         .font(.system(size: 15, weight: .bold))
                         .foregroundStyle(.black)
                         .frame(maxWidth: .infinity, minHeight: 42)
@@ -472,7 +555,7 @@ struct HiggsfieldSettingsView: View {
     private let hf = HFSettings.shared
     @State private var key = ""
     @State private var showKey = false
-    @State private var manual = ""
+    @State private var manual: [HFCapability: String] = [:]
     @State private var busy = false
     @State private var status: String?
     @State private var statusOK = false
@@ -514,41 +597,43 @@ struct HiggsfieldSettingsView: View {
                 Text("Higgsfield API Key")
             }
 
-            Section {
-                ForEach(HFModel.builtin) { m in
-                    Button { hf.setModel(m.id) } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(m.title).foregroundStyle(.white)
-                                Text("\(m.note) · \(m.id)").font(.caption).foregroundStyle(Theme.dim)
+            ForEach(HFCapability.allCases) { cap in
+                Section {
+                    ForEach(cap.models) { m in
+                        Button { hf.setModel(m.id, for: cap) } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(m.title).foregroundStyle(.white)
+                                    Text(m.note.isEmpty ? m.id : "\(m.note) · \(m.id)").font(.caption).foregroundStyle(Theme.dim)
+                                }
+                                Spacer()
+                                if hf.modelID(cap) == m.id { Image(systemName: "checkmark").foregroundStyle(Theme.accent) }
                             }
-                            Spacer()
-                            if hf.modelID == m.id { Image(systemName: "checkmark").foregroundStyle(Theme.accent) }
                         }
                     }
-                }
-                if !HFModel.builtin.contains(where: { $0.id == hf.modelID }) {
+                    if !cap.models.contains(where: { $0.id == hf.modelID(cap) }) {
+                        HStack {
+                            Text(hf.modelID(cap)).font(.system(.subheadline, design: .monospaced))
+                            Spacer()
+                            Image(systemName: "checkmark").foregroundStyle(Theme.accent)
+                        }
+                    }
                     HStack {
-                        Text(hf.modelID).font(.system(.subheadline, design: .monospaced))
-                        Spacer()
-                        Image(systemName: "checkmark").foregroundStyle(Theme.accent)
+                        TextField("手动填写接口", text: Binding(get: { manual[cap] ?? "" }, set: { manual[cap] = $0 }))
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .font(.system(.subheadline, design: .monospaced))
+                        Button("使用") {
+                            let id = (manual[cap] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                            guard !id.isEmpty else { return }
+                            hf.setModel(id, for: cap)
+                            manual[cap] = ""
+                        }
+                        .disabled((manual[cap] ?? "").trimmingCharacters(in: .whitespaces).isEmpty)
                     }
+                } header: {
+                    Text(cap.title)
                 }
-                HStack {
-                    TextField("手动填写接口，比如 kling-video/v3.0/pro/image-to-video", text: $manual)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .font(.system(.subheadline, design: .monospaced))
-                    Button("使用") {
-                        let id = manual.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                        guard !id.isEmpty else { return }
-                        hf.setModel(id)
-                        manual = ""
-                    }
-                    .disabled(manual.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
-            } header: {
-                Text("视频模型")
             }
 
             if hf.spent > 0 {
@@ -582,6 +667,21 @@ struct HiggsfieldSettingsView: View {
             hf.setVerified(problem == nil)
             statusOK = problem == nil
             status = problem ?? "已通过测试"
+        }
+    }
+}
+
+/// 相册里选的视频：拷到临时文件夹。
+struct PickedMovie: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(contentType: .movie) { movie in
+            SentTransferredFile(movie.url)
+        } importing: { received in
+            let dest = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "." + received.file.pathExtension)
+            try FileManager.default.copyItem(at: received.file, to: dest)
+            return PickedMovie(url: dest)
         }
     }
 }

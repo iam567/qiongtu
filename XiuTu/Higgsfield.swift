@@ -1,15 +1,49 @@
 import Foundation
 import SwiftUI
 
-/// Higgsfield 上的一个视频模型：照片成片用"首帧 + 尾帧"把相邻两张照片连成一段。
+/// 视频模型能干哪一类活。
+enum HFCapability: String, CaseIterable, Identifiable {
+    /// 图生视频（首帧，可选尾帧）：照片转场、运镜混剪、修图前后。
+    case frames
+    /// 参考生成：几张参考图、参考视频 + 一句话。
+    case reference
+    /// 文字生成：只有一句话。
+    case text
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .frames: return "图生视频（照片转场、运镜混剪、修图前后）"
+        case .reference: return "参考生成（图片、视频参考）"
+        case .text: return "文字生成"
+        }
+    }
+
+    var defaultsKey: String { self == .frames ? "hfModel" : "hfModel." + rawValue }
+
+    var models: [HFModel] { HFModel.builtin.filter { $0.capability == self } }
+}
+
+/// Higgsfield 上的一个视频模型。字段名都按官方文档核对过（Magi 2 按控制台给的示例）。
 struct HFModel: Identifiable, Equatable {
     /// 接口路径（endpoint id），比如 kling-video/v3.0/pro/image-to-video。
     let id: String
     let title: String
     let note: String
-    /// 首帧、尾帧图片地址的字段名。
+    var capability: HFCapability = .frames
+    /// 图生视频：首帧、尾帧图片地址的字段名；不支持尾帧时 lastField 为 nil。
     var firstField = "image_url"
-    var lastField = "end_image_url"
+    var lastField: String? = "end_image_url"
+    /// 参考生成：参考图、参考视频的字段名和最多几个；不支持的为 nil / 0。
+    var imagesField: String? = "image_urls"
+    var videosField: String? = "video_urls"
+    var maxImages = 9
+    var maxVideos = 3
+    /// 必须有一段参考视频（Kling O3 视频参考）。
+    var needsVideo = false
+    /// Cinema Studio 有运镜参数。
+    var cameraField: String?
     var minSeconds = 4
     var maxSeconds = 15
     /// 能指定画幅的模型：可选的画幅（"9:16" 这种）；空 = 跟着输入图片。
@@ -19,15 +53,18 @@ struct HFModel: Identifiable, Equatable {
 
     static func == (a: HFModel, b: HFModel) -> Bool { a.id == b.id }
 
-    /// 文档里查过字段名的几个支持首尾帧的模型。
+    private static let six = ["9:16", "16:9", "1:1", "3:4", "4:3"]
+    private static let three = ["9:16", "16:9", "1:1"]
+
     static let builtin: [HFModel] = [
+        // 图生视频
         HFModel(id: "kling-video/v3.0/pro/image-to-video", title: "Kling 3.0 Pro", note: "首尾帧，画面稳",
                 lastField: "last_image_url", minSeconds: 3, extra: ["sound": "off"]),
         HFModel(id: "kling-video/v3.0/std/image-to-video", title: "Kling 3.0 Standard", note: "首尾帧，便宜一些",
                 lastField: "last_image_url", minSeconds: 3, extra: ["sound": "off"]),
         HFModel(id: "kling-video/o3/first-last-frame", title: "Kling O3 首尾帧", note: "专门做首尾帧过渡",
                 firstField: "first_frame_url", lastField: "last_frame_url", minSeconds: 3,
-                aspects: ["9:16", "16:9", "1:1"], extra: ["sound": "off", "mode": "pro"]),
+                aspects: three, extra: ["sound": "off", "mode": "pro"]),
         HFModel(id: "bytedance/seedance-2.0/image-to-video", title: "Seedance 2.0", note: "首尾帧，运镜流畅",
                 extra: ["resolution": "1080p", "generate_audio": false]),
         HFModel(id: "bytedance/seedance-2.5/image-to-video", title: "Seedance 2.5", note: "首尾帧，最长 30 秒",
@@ -35,19 +72,59 @@ struct HFModel: Identifiable, Equatable {
         HFModel(id: "wan/v2.7/image-to-video", title: "Wan 2.7", note: "首尾帧",
                 minSeconds: 2, extra: ["resolution": "1080p"]),
         HFModel(id: "alibaba/wan-3.0/image-to-video", title: "Wan 3.0", note: "首尾帧，最长 30 秒",
-                minSeconds: 2, maxSeconds: 30, aspects: ["9:16", "16:9", "1:1", "3:4", "4:3"],
-                extra: ["resolution": "1080p", "generate_audio": false]),
+                minSeconds: 2, maxSeconds: 30, aspects: six, extra: ["resolution": "1080p", "generate_audio": false]),
         HFModel(id: "minimax/h3/image-to-video", title: "MiniMax H3", note: "首尾帧，2K",
-                minSeconds: 5, aspects: ["9:16", "16:9", "1:1", "3:4", "4:3"], extra: ["resolution": "2K"]),
+                minSeconds: 5, aspects: six, extra: ["resolution": "2K"]),
+        HFModel(id: "sand/magi-2/image-to-video", title: "Magi 2", note: "只有首帧（不能做照片转场）",
+                lastField: nil, minSeconds: 2, aspects: three, extra: ["resolution": "1080p", "generate_audio": false]),
+
+        // 参考生成
+        HFModel(id: "bytedance/seedance-2.5/reference-to-video", title: "Seedance 2.5 参考", note: "图片 30 张、视频 10 段，最长 30 秒",
+                capability: .reference, maxImages: 30, maxVideos: 10, maxSeconds: 30, aspects: six,
+                extra: ["resolution": "1080p", "generate_audio": false]),
+        HFModel(id: "bytedance/seedance-2.0/reference-to-video", title: "Seedance 2.0 参考", note: "图片 9 张、视频 3 段",
+                capability: .reference, aspects: six, extra: ["resolution": "1080p", "generate_audio": false]),
+        HFModel(id: "alibaba/wan-3.0/reference-to-video", title: "Wan 3.0 参考", note: "图片 10 张、视频 5 段，最长 30 秒",
+                capability: .reference, maxImages: 10, maxVideos: 5, minSeconds: 2, maxSeconds: 30, aspects: six,
+                extra: ["resolution": "1080p", "generate_audio": false]),
+        HFModel(id: "minimax/h3/reference-to-video", title: "MiniMax H3 参考", note: "图片 9 张、视频 3 段，2K",
+                capability: .reference, minSeconds: 5, aspects: six, extra: ["resolution": "2K"]),
+        HFModel(id: "kling-video/o3/image-reference", title: "Kling O3 图片参考", note: "只用图片参考",
+                capability: .reference, videosField: nil, maxImages: 7, maxVideos: 0, minSeconds: 3, aspects: three,
+                extra: ["sound": "off", "mode": "pro"]),
+        HFModel(id: "kling-video/o3/video-reference", title: "Kling O3 视频参考", note: "一段参考视频 + 最多 4 张图",
+                capability: .reference, maxImages: 4, maxVideos: 1, needsVideo: true, minSeconds: 3, maxSeconds: 10,
+                aspects: three, extra: ["mode": "pro"]),
+        HFModel(id: "higgsfield/cinema-studio/4.0", title: "Cinema Studio 4.0", note: "电影感，可指定运镜",
+                capability: .reference, maxImages: 30, maxVideos: 10, cameraField: "camera_movement", maxSeconds: 30,
+                aspects: six, extra: ["resolution": "720p"]),
+        HFModel(id: "sand/magi-2/reference-to-video", title: "Magi 2 参考", note: "参考字段未经文档核对",
+                capability: .reference, minSeconds: 2, aspects: three, extra: ["resolution": "1080p", "generate_audio": false]),
+
+        // 文字生成
+        HFModel(id: "bytedance/seedance-2.5/text-to-video", title: "Seedance 2.5", note: "最长 30 秒",
+                capability: .text, maxSeconds: 30, aspects: six, extra: ["resolution": "1080p", "generate_audio": false]),
+        HFModel(id: "bytedance/seedance-2.0/text-to-video", title: "Seedance 2.0", note: "",
+                capability: .text, aspects: six, extra: ["resolution": "1080p", "generate_audio": false]),
+        HFModel(id: "kling-video/v3.0/pro/text-to-video", title: "Kling 3.0 Pro", note: "",
+                capability: .text, minSeconds: 3, aspects: three, extra: ["sound": "off"]),
+        HFModel(id: "alibaba/wan-3.0/text-to-video", title: "Wan 3.0", note: "最长 30 秒",
+                capability: .text, minSeconds: 2, maxSeconds: 30, aspects: six, extra: ["resolution": "1080p", "generate_audio": false]),
+        HFModel(id: "minimax/h3/text-to-video", title: "MiniMax H3", note: "2K",
+                capability: .text, minSeconds: 5, aspects: six, extra: ["resolution": "2K"]),
+        HFModel(id: "sand/magi-2/text-to-video", title: "Magi 2", note: "Sand AI",
+                capability: .text, minSeconds: 2, aspects: three, extra: ["resolution": "1080p", "generate_audio": false]),
+        HFModel(id: "higgsfield/cinema-studio/4.0", title: "Cinema Studio 4.0", note: "电影感，可指定运镜",
+                capability: .text, cameraField: "camera_movement", maxSeconds: 30, aspects: six, extra: ["resolution": "720p"]),
     ]
 
     /// 手动填的接口：按最常见的字段名发。
-    static func custom(_ id: String) -> HFModel {
-        HFModel(id: id, title: id, note: "手动填写")
+    static func custom(_ id: String, _ capability: HFCapability) -> HFModel {
+        HFModel(id: id, title: id, note: "手动填写", capability: capability)
     }
 }
 
-/// Higgsfield 的 API Key 和选用的模型。
+/// Higgsfield 的 API Key 和每一类选用的模型。
 /// 控制台给的是一整串 Key（文档里写作 "Key ID:Secret"），原样放进 Authorization 头。
 @MainActor
 @Observable
@@ -64,7 +141,9 @@ final class HFSettings {
         return false
         #endif
     }
-    private(set) var modelID = UserDefaults.standard.string(forKey: "hfModel") ?? HFModel.builtin[0].id
+    private(set) var modelIDs: [HFCapability: String] = Dictionary(uniqueKeysWithValues: HFCapability.allCases.map {
+        ($0, UserDefaults.standard.string(forKey: $0.defaultsKey) ?? $0.models[0].id)
+    })
     /// 测试连接有没有通过。
     private(set) var verified = UserDefaults.standard.bool(forKey: "hfVerified")
     private(set) var spent = UserDefaults.standard.double(forKey: "hfSpent")
@@ -79,7 +158,15 @@ final class HFSettings {
         return id.isEmpty ? "" : (secret.isEmpty ? id : id + ":" + secret)
     }
 
-    var model: HFModel { HFModel.builtin.first { $0.id == modelID } ?? .custom(modelID) }
+    func modelID(_ capability: HFCapability) -> String { modelIDs[capability] ?? capability.models[0].id }
+
+    func model(_ capability: HFCapability) -> HFModel {
+        let id = modelID(capability)
+        return capability.models.first { $0.id == id } ?? .custom(id, capability)
+    }
+
+    /// 图生视频用的那个（设置首页显示）。
+    var model: HFModel { model(.frames) }
 
     func setKey(_ value: String) {
         if Self.mock { return }
@@ -93,9 +180,10 @@ final class HFSettings {
         Keychain.set("", account: "higgsfield.secret")
     }
 
-    func setModel(_ id: String) {
-        modelID = id
-        UserDefaults.standard.set(id, forKey: "hfModel")
+    func setModel(_ id: String, for capability: HFCapability) {
+        modelIDs[capability] = id
+        if Self.mock { return }
+        UserDefaults.standard.set(id, forKey: capability.defaultsKey)
     }
 
     func setVerified(_ ok: Bool) {
@@ -209,10 +297,24 @@ struct HFClient: Sendable {
 
     /// 预估这次要花多少美元；接口不支持就返回 nil。
     func estimate(_ endpoint: String, _ body: [String: Any]) async -> Double? {
+        if case .success(let usd) = await check(endpoint, body) { return usd }
+        return nil
+    }
+
+    enum Check { case success(Double?), rejected(String), unknown }
+
+    /// 用估价接口（不收费）先试一下：参数不对、模型不存在会在这里就被拒。
+    func check(_ endpoint: String, _ body: [String: Any]) async -> Check {
         guard let r = try? request("estimate/" + endpoint, json: body),
-              let info = try? await send(r) else { return nil }
-        if let s = info["usd"] as? String { return Double(s) }
-        return info["usd"] as? Double
+              let (data, response) = try? await URLSession.shared.data(for: r) else { return .unknown }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let info = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        if (200..<300).contains(status) {
+            if let s = info["usd"] as? String { return .success(Double(s)) }
+            return .success(info["usd"] as? Double)
+        }
+        if [400, 401, 404, 422].contains(status) { return .rejected(Self.explain(status, info, data)) }
+        return .unknown
     }
 
     /// 等到出结果，返回视频地址。progress 会收到 queued / in_progress。
