@@ -236,96 +236,102 @@ struct ReelView: View {
     // MARK: 选项
 
     private var panel: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let why = model.unsupported ?? model.rejected.map({ "\(model.hfModel.title)：\($0)" }), !model.running {
-                Text(why)
-                    .font(.system(size: 12))
-                    .foregroundStyle(Color(red: 1, green: 0.45, blue: 0.4))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            if let note = model.note, !model.running {
-                Text(note)
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.accent)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            if let seg = model.currentSegment, seg.status == .failed, let why = seg.error, !model.running {
-                Text("这一段：\(why)")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Color(red: 1, green: 0.45, blue: 0.4))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            if let error = model.error, model.note == nil {
-                Text(error)
-                    .font(.system(size: 12))
-                    .foregroundStyle(Color(red: 1, green: 0.45, blue: 0.4))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            if kind != .text { photos }
-            if kind.usesVideos { videos }
-            if kind == .masterShot { masterPicker }
-            if model.isSingle || kind == .masterShot {
-                TextField(kind == .videoRemake || kind == .masterShot ? "补充要求（可以不写）" : "想要什么样的视频", text: $model.text, axis: .vertical)
-                    .lineLimit(2...5)
-                    .focused($typing)
-                    .font(.system(size: 14))
-                    .padding(10)
-                    .background(Theme.chip, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .disabled(model.running)
+        VStack(alignment: .leading, spacing: 18) {
+            messages
+            if kind != .text {
+                ReelSection(title: kind.usesVideos ? "素材" : "照片", trailing: kind == .beforeAfter ? nil : mediaCount) { media }
             }
             if !model.segments.isEmpty, !model.isSingle {
-                segments
-                segmentTools
+                ReelSection(title: "分段", trailing: "\(model.keptCount)/\(model.segments.count)") {
+                    segments
+                    segmentTools
+                }
             }
+            if kind == .masterShot { masterPicker }
             if kind != .beforeAfter, kind != .masterShot {
-                HScroll {
-                    HRow(spacing: 8) {
-                        ForEach(ReelMotion.allCases) { m in
-                            Chip(title: m.title, symbol: m.symbol, selected: model.motion == m) { model.motion = m }
-                        }
-                    }
-                }
-                .disabled(model.running)
-            }
-            // 改视频时长度、画幅跟着原视频，不用选。
-            if model.capability != .videoEdit {
-                HScroll {
-                    HRow(spacing: 8) {
-                        ForEach(ReelAspect.allCases) { a in
-                            Chip(title: a.title, selected: model.aspect == a) { model.aspect = a }
-                        }
-                        ForEach(model.secondChoices, id: \.self) { s in
-                            Chip(title: [model.isSingle ? "\(s) 秒" : "每段 \(s) 秒", ReelModel.money(model.secondEstimates[s])].compactMap { $0 }.joined(separator: " · "),
-                                 selected: model.seconds == s) { model.seconds = s }
-                        }
-                    }
-                }
-                .disabled(model.running)
-            }
-            if let options = model.hfModel.resolutionOptions {
-                HScroll {
-                    HRow(spacing: 8) {
-                        ForEach(options.values, id: \.self) { value in
-                            Chip(title: [HFModel.resolutionTitle(value), ReelModel.money(model.resolutionEstimates[value])].compactMap { $0 }.joined(separator: " · "),
-                                 selected: hf.resolution(model.hfModel) == value) {
-                                hf.setResolution(value, for: model.hfModel)
+                ReelSection(title: "运镜") {
+                    HScroll {
+                        HRow(spacing: 8) {
+                            ForEach(ReelMotion.allCases) { m in
+                                MotionTile(motion: m, selected: model.motion == m) { model.motion = m }
                             }
                         }
                     }
                 }
                 .disabled(model.running)
             }
-            modelRow
-            actions
+            if model.isSingle || kind == .masterShot {
+                TextField(kind == .videoRemake || kind == .masterShot ? "补充要求（可以不写）" : "想要什么样的视频", text: $model.text, axis: .vertical)
+                    .lineLimit(2...5)
+                    .focused($typing)
+                    .font(.system(size: 14))
+                    .padding(12)
+                    .background(Theme.chip, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .disabled(model.running)
+            }
+            // 改视频时长度、画幅跟着原视频，不用选。
+            if model.capability != .videoEdit {
+                ReelSection(title: "画幅") {
+                    ReelSegmented(options: ReelAspect.allCases.map { .init(value: $0, title: $0.title) }, selection: model.aspect) { model.aspect = $0 }
+                }
+                .disabled(model.running)
+                if !model.secondChoices.isEmpty {
+                    ReelSection(title: model.isSingle ? "时长" : "每段时长") {
+                        ReelSegmented(options: model.secondChoices.map { .init(value: $0, title: "\($0) 秒", detail: ReelModel.money(model.secondEstimates[$0])) },
+                                      selection: model.seconds) { model.seconds = $0 }
+                    }
+                    .disabled(model.running)
+                }
+            }
+            if let options = model.hfModel.resolutionOptions {
+                ReelSection(title: "清晰度") {
+                    ReelSegmented(options: options.values.map { .init(value: $0, title: HFModel.resolutionTitle($0), detail: ReelModel.money(model.resolutionEstimates[$0])) },
+                                  selection: hf.resolution(model.hfModel) ?? options.values.last ?? "") { hf.setResolution($0, for: model.hfModel) }
+                }
+                .disabled(model.running)
+            }
+            VStack(spacing: 10) {
+                modelRow
+                actions
+            }
+            .padding(.top, 2)
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.vertical, 14)
         .onAppear { clampSeconds() }
         .onChange(of: hf.modelID(model.capability)) { clampSeconds() }
+    }
+
+    private var mediaCount: String? {
+        let n = model.photos.count + model.videos.count
+        return n == 0 ? nil : (model.videos.isEmpty ? "\(model.photos.count) 张" : "\(model.photos.count) 张 · \(model.videos.count) 段视频")
+    }
+
+    /// 顶上的提示：参数不对、跳过了哪几段、出错原因。
+    @ViewBuilder
+    private var messages: some View {
+        let lines: [(String, Color)] = {
+            guard !model.running else { return [] }
+            var out: [(String, Color)] = []
+            if let why = model.unsupported ?? model.rejected.map({ "\(model.hfModel.title)：\($0)" }) { out.append((why, Color(red: 1, green: 0.45, blue: 0.4))) }
+            if let note = model.note { out.append((note, Theme.accent)) }
+            if let seg = model.currentSegment, seg.status == .failed, let why = seg.error { out.append(("这一段：\(why)", Color(red: 1, green: 0.45, blue: 0.4))) }
+            if let error = model.error, model.note == nil { out.append((error, Color(red: 1, green: 0.45, blue: 0.4))) }
+            return out
+        }()
+        if !lines.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    Text(line.0)
+                        .font(.system(size: 12))
+                        .foregroundStyle(line.1)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(10)
+            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
     }
 
     private func clampSeconds() {
@@ -344,46 +350,42 @@ struct ReelView: View {
                 Divider()
                 Button("Higgsfield 设置…") { showSettings = true }
             } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "film").font(.system(size: 12))
-                    Text(model.hfModel.title).font(.system(size: 13, weight: .medium)).lineLimit(1)
-                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
+                HStack(spacing: 8) {
+                    Image(systemName: "film").font(.system(size: 13))
+                    Text("模型").font(.system(size: 13)).foregroundStyle(Theme.dim)
+                    Text(model.hfModel.title).font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.dim)
+                    Spacer(minLength: 6)
+                    if model.spent > 0 {
+                        Text("已花 $\(String(format: "%.2f", model.spent))")
+                            .font(.system(size: 12, weight: .medium)).monospacedDigit().foregroundStyle(Theme.accent)
+                    } else if let estimate = model.estimate {
+                        Text("整条约 $\(String(format: "%.2f", estimate))")
+                            .font(.system(size: 12, weight: .medium)).monospacedDigit().foregroundStyle(Theme.dim)
+                    }
                 }
                 .foregroundStyle(.white)
                 .padding(.horizontal, 12)
-                .frame(height: 32)
-                .background(Theme.chip, in: Capsule())
+                .frame(height: 40)
+                .background(Theme.chip, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .contentShape(Rectangle())
             }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .frame(maxWidth: .infinity)
             .disabled(model.running)
-            Spacer(minLength: 0)
-            if let estimate = model.estimate, model.segments.isEmpty || model.output == nil {
-                Text("整条约 $\(String(format: "%.2f", estimate))")
-                    .font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.dim)
-            }
-            if model.spent > 0 {
-                Text("已花 $\(String(format: "%.2f", model.spent))")
-                    .font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.accent)
-            }
         }
     }
 
-    private var photos: some View {
+    /// 素材一行：照片（可拖动排序）+ 视频。
+    private var media: some View {
         HScroll {
             HRow(alignment: .top, spacing: 10) {
+                if kind == .masterShot || kind == .videoRemake { videoTiles }
                 if model.photos.count < kind.maxPhotos {
-                    tile(title: "添加照片", selected: false) {
-                        ZStack {
-                            Theme.accent
-                            if model.loading {
-                                ProgressView().tint(.black)
-                            } else {
-                                Image(systemName: "plus").font(.system(size: 20, weight: .semibold)).foregroundStyle(.black)
-                            }
-                        }
-                    } action: { pickPhotos() }
-                    .disabled(model.running)
+                    ReelAddTile(symbol: "photo.badge.plus", title: kind.usesVideos ? "照片" : "添加", loading: model.loading) { pickPhotos() }
+                        .disabled(model.running)
                 }
                 ForEach(Array(model.photos.enumerated()), id: \.element.id) { index, photo in
                     tile(title: photoTitle(index), selected: model.selected == photo.id && model.output == nil && model.selectedSegment == nil) {
@@ -401,7 +403,7 @@ struct ReelView: View {
                     .draggable(photo.id.uuidString) {
                         if let image = photo.preview {
                             Image(uiImage: image).resizable().scaledToFill()
-                                .frame(width: 66, height: 66)
+                                .frame(width: 62, height: 62)
                                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
                     }
@@ -414,59 +416,87 @@ struct ReelView: View {
                     }
                     .overlay(alignment: .leading) {
                         if dropTarget == photo.id {
-                            Capsule().fill(Theme.accent).frame(width: 4, height: Platform.isMac ? 76 : 66).offset(x: -7, y: -10)
+                            Capsule().fill(Theme.accent).frame(width: 4, height: Platform.isMac ? 68 : 62).offset(x: -7, y: -9)
                         }
                     }
                     .disabled(model.running)
                 }
+                if kind == .reference { videoTiles }
             }
             .padding(.vertical, 2)
         }
     }
 
-    /// 名师镜头：选导演、选电影机。
+    /// 名师镜头：导演色卡 + 电影机（下拉）。
     private var masterPicker: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        ReelSection(title: "导演") {
             HScroll {
                 HRow(spacing: 8) {
                     ForEach(ShotDirector.allCases) { d in
-                        Chip(title: d.title, selected: model.director == d) { model.director = d }
+                        DirectorCard(director: d, selected: model.director == d) { model.director = d }
                     }
                 }
             }
-            HScroll {
-                HRow(spacing: 8) {
-                    ForEach(CinemaCamera.allCases) { c in
-                        Chip(title: c.title, symbol: c == .auto ? "camera" : nil, selected: model.camera == c) { model.camera = c }
+            // 用户要的：选中的这位是什么风格，一两句。
+            HStack(alignment: .top, spacing: 10) {
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(LinearGradient(colors: model.director.swatch, startPoint: .top, endPoint: .bottom))
+                    .frame(width: 4)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(model.director.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                    Text(model.director.summary)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.white.opacity(0.75))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(10)
+            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .animation(.easeInOut(duration: 0.15), value: model.director)
+            Menu {
+                ForEach(CinemaCamera.allCases) { c in
+                    Button { model.camera = c } label: {
+                        if model.camera == c { Label(c.title, systemImage: "checkmark") } else { Text(c.title) }
                     }
                 }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "video").font(.system(size: 13))
+                    Text("电影机").font(.system(size: 13)).foregroundStyle(Theme.dim)
+                    Text(model.camera.title).font(.system(size: 13, weight: .semibold))
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.dim)
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12)
+                .frame(height: 38)
+                .background(Theme.chip, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .contentShape(Rectangle())
             }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .frame(maxWidth: .infinity)
         }
         .disabled(model.running)
     }
 
-    private var videos: some View {
-        HScroll {
-            HRow(alignment: .top, spacing: 10) {
-                tile(title: "添加视频", selected: false) {
-                    ZStack {
-                        Theme.chip
-                        Image(systemName: "video.badge.plus").font(.system(size: 20, weight: .semibold)).foregroundStyle(.white)
-                    }
-                } action: { pickingVideos = true }
+    @ViewBuilder
+    private var videoTiles: some View {
+        if !(kind == .masterShot && !model.videos.isEmpty) {
+            ReelAddTile(symbol: "video.badge.plus", title: "视频") { pickingVideos = true }
                 .disabled(model.running)
-                ForEach(Array(model.videos.enumerated()), id: \.element.id) { index, clip in
-                    tile(title: "视频 \(index + 1)", selected: false) {
-                        ZStack {
-                            if let image = clip.preview { Image(uiImage: image).resizable().scaledToFill() } else { Theme.chip }
-                            Image(systemName: "play.circle.fill").font(.system(size: 20)).foregroundStyle(.white.opacity(0.9))
-                        }
-                    } action: {}
-                    .contextMenu { Button("移除", role: .destructive) { model.remove(clip.id) } }
-                    .disabled(model.running)
+        }
+        ForEach(Array(model.videos.enumerated()), id: \.element.id) { index, clip in
+            tile(title: model.videos.count == 1 ? "视频" : "视频 \(index + 1)", selected: false) {
+                ZStack {
+                    if let image = clip.preview { Image(uiImage: image).resizable().scaledToFill() } else { Theme.chip }
+                    Image(systemName: "play.circle.fill").font(.system(size: 20)).foregroundStyle(.white.opacity(0.9))
                 }
-            }
-            .padding(.vertical, 2)
+            } action: { if kind == .masterShot { pickingVideos = true } }
+            .contextMenu { Button("移除", role: .destructive) { model.remove(clip.id) } }
+            .disabled(model.running)
         }
     }
 
@@ -669,7 +699,7 @@ struct ReelView: View {
     }
 
     private func tile(title: String, selected: Bool, @ViewBuilder content: () -> some View, action: @escaping () -> Void) -> some View {
-        let side: CGFloat = Platform.isMac ? 76 : 66
+        let side: CGFloat = Platform.isMac ? 68 : 62
         return Button(action: action) {
             VStack(spacing: 5) {
                 content()
