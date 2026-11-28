@@ -52,7 +52,7 @@ enum AIIntent {
 }
 
 enum AIPresetGroup: String, CaseIterable, Identifiable {
-    case fix, light, remove, outfit, compose, master, camera, creative, body
+    case fix, scene, light, remove, outfit, compose, master, camera, creative, body
     case hairStyle, hairColor, hairCare
 
     var id: String { rawValue }
@@ -60,6 +60,7 @@ enum AIPresetGroup: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .fix: return "修复"
+        case .scene: return "题材"
         case .light: return "光线"
         case .remove: return "消除"
         case .outfit: return "换衣服"
@@ -80,12 +81,13 @@ enum AIPresetGroup: String, CaseIterable, Identifiable {
     var isHair: Bool { Self.hairGroups.contains(self) }
 
     /// AI 修图面板里的四组；AI 美体单独放在"美体"里。
-    static let editGroups: [AIPresetGroup] = [.fix, .light, .remove, .outfit, .compose, .master, .camera, .creative]
+    static let editGroups: [AIPresetGroup] = [.fix, .scene, .light, .remove, .outfit, .compose, .master, .camera, .creative]
 
     /// 主菜单里的名字（面板里的分段标签用更短的 title）。
     var menuTitle: String {
         switch self {
         case .camera: return "相机质感"
+        case .scene: return "题材优化"
         case .creative: return "创意玩法"
         default: return title
         }
@@ -97,6 +99,7 @@ enum AIPresetGroup: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .fix: return "wand.and.stars"
+        case .scene: return "square.grid.2x2"
         case .light: return "lightbulb"
         case .remove: return "eraser"
         case .outfit: return "tshirt"
@@ -115,6 +118,7 @@ enum AIPresetGroup: String, CaseIterable, Identifiable {
     var note: String {
         switch self {
         case .fix: return "让 AI 找出并修掉拍摄上的毛病，内容和构图不变。"
+        case .scene: return "按照片的题材，用这一类照片的专业后期标准调光影和颜色；内容不变。"
         case .light: return "让 AI 给画面重新打光；内容和构图不变。"
         case .remove: return "去掉或换掉画面里的东西。"
         case .outfit: return "只换衣服。"
@@ -264,6 +268,8 @@ enum AIPresetGroup: String, CaseIterable, Identifiable {
             ]
         case .creative:
             return CreativeKind.all
+        case .scene:
+            return SceneKind.all
         case .body:
             if GenderSetting.shared.isMale { return MalePresets.body }
             return [

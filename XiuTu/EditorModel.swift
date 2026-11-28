@@ -1696,7 +1696,7 @@ final class EditorModel {
         // 整张重画、还是同一个人的这几组：出来以后把原图的脸贴回去。
         let whole = outfit || hair || region != nil
         var before = started == .ai && whole ? baseUIImage?.cgImage : started == .ai && crop == nil && strokes.isEmpty
-            && [.master, .camera, .compose, .light, .body].contains(aiGroup) ? baseUIImage?.cgImage : nil
+            && [.master, .camera, .compose, .light, .body, .scene].contains(aiGroup) ? baseUIImage?.cgImage : nil
         // 只动一部分的这两组：没动的地方用原图。
         var part = started == .ai && whole ? baseUIImage?.cgImage : started == .ai && crop == nil && strokes.isEmpty && !recomposed && reframe == .original
             && [.body, .remove].contains(aiGroup) ? baseUIImage?.cgImage : nil

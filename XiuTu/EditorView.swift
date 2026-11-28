@@ -245,6 +245,10 @@ struct EditorView: View {
                         model.startAIPreset(preset, group: group)
                     }
                     if group == .fix, ProcessInfo.processInfo.environment["XIUTU_HAND"] != nil { model.aiHandFix = true }
+                    if group == .scene, ProcessInfo.processInfo.environment["XIUTU_AUTORUN"] != nil,
+                       let kind = ProcessInfo.processInfo.environment["XIUTU_SCENE"].flatMap(SceneKind.init(rawValue:)) {
+                        model.startAIPreset(kind.presets[0], group: .scene)
+                    }
                     if let m = ProcessInfo.processInfo.environment["XIUTU_MASTER"], let preset = AIPresetGroup.master.presets.first(where: { $0.title == m }) {
                         model.startMaster(preset)
                     }

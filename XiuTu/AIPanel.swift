@@ -57,6 +57,12 @@ struct AIPanel: View {
 
     private let settings = AISettings.shared
     @State private var creativeKind: CreativeKind = .comic
+    @State private var sceneKind: SceneKind = {
+        #if DEBUG
+        if let k = ProcessInfo.processInfo.environment["XIUTU_SCENE"].flatMap(SceneKind.init(rawValue:)) { return k }
+        #endif
+        return .food
+    }()
 
     var body: some View {
         VStack(spacing: 10) {
@@ -194,6 +200,15 @@ struct AIPanel: View {
         let master = model.aiGroup.usesTonePreview
         let pictures = master || model.aiGroup == .hairStyle
         return VStack(spacing: 10) {
+            if model.aiGroup == .scene {
+                HScroll {
+                    HRow(spacing: 8) {
+                        ForEach(SceneKind.allCases) { kind in
+                            Chip(title: kind.title, symbol: kind.symbol, selected: sceneKind == kind) { sceneKind = kind }
+                        }
+                    }
+                }
+            }
             if model.aiGroup == .creative {
                 HScroll {
                     HRow(spacing: 8) {
@@ -260,7 +275,8 @@ struct AIPanel: View {
                 .padding(.bottom, 2)
             }
             .padding(.horizontal, -16)
-            .id(model.aiGroup == .creative ? "creative-" + creativeKind.rawValue : model.aiGroup.rawValue)
+            .id(model.aiGroup == .creative ? "creative-" + creativeKind.rawValue
+                : model.aiGroup == .scene ? "scene-" + sceneKind.rawValue : model.aiGroup.rawValue)
             brushRow
         }
         .task(id: model.aiGroup) {
@@ -285,6 +301,7 @@ struct AIPanel: View {
     private var presets: [AIPreset] {
         switch model.aiGroup {
         case .creative: return creativeKind.presets
+        case .scene: return sceneKind.presets
         default: return model.aiGroup.presets
         }
     }
