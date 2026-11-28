@@ -109,8 +109,10 @@ struct BeautyPanel: View {
             } else if model.faces.isEmpty {
                 FaceRescue(model: model, message: "这张图里没有找到人脸")
             } else {
-                if model.faces.count > 1 { facePicker }
-                if model.beautyMode == .ai { aiSection } else { manualSection }
+                if model.faces.count > 1 || model.facePicking { facePicker }
+                if !model.facePicking {
+                    if model.beautyMode == .ai { aiSection } else { manualSection }
+                }
             }
         }
         .padding(.horizontal, 16)
@@ -126,9 +128,11 @@ struct BeautyPanel: View {
                     .foregroundStyle(Theme.dim)
                 ForEach(model.faces.indices, id: \.self) { index in
                     Chip(title: model.faceEdited(index) ? "第 \(index + 1) 张 ✓" : "第 \(index + 1) 张",
-                         selected: model.faceIndex == index) { model.selectFace(index) }
+                         selected: !model.facePicking && model.faceIndex == index) { model.selectFace(index) }
                 }
-                Chip(title: "看全图", selected: false) { model.focusRect = nil }
+                if !model.facePicking {
+                    Chip(title: "看全图", selected: false) { model.pickFaces() }
+                }
             }
         }
     }

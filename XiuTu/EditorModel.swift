@@ -244,6 +244,10 @@ final class EditorModel {
     var faces: [FaceInfo] = []
     var faceIndex = 0
     var detectingFaces = false
+    /// 有好几张脸：先在画面上框出来，等用户点一张。
+    var facePicking = false
+    /// 框好了脸的画面（选脸时显示）。
+    private(set) var faceBoxImage: UIImage?
     /// 画布要放大到的区域（归一化坐标）。
     var focusRect: CGRect?
 
@@ -521,6 +525,8 @@ final class EditorModel {
             beautyStyle = nil
             faces = []
             faceIndex = 0
+            facePicking = false
+            faceBoxImage = nil
             focusRect = nil
             faceCache = [:]
             faceStates = [:]
@@ -1848,7 +1854,11 @@ final class EditorModel {
             self.beauty.faces = found.first.map { [$0] } ?? []
             self.faceIndex = 0
             self.detectingFaces = false
-            self.updateFocus()
+            if found.count > 1 {
+                self.pickFaces()
+            } else {
+                self.updateFocus()
+            }
             if self.runFavoriteAfterDetect {
                 self.runFavoriteAfterDetect = false
                 if !found.isEmpty { self.runFavoriteFace() }
@@ -1897,8 +1907,52 @@ final class EditorModel {
         index == faceIndex ? (aiHasResult || !beauty.isIdentity) : editedFaces.contains(index)
     }
 
+    /// 回到全图，把每张脸框出来让用户点。
+    func pickFaces() {
+        guard tool == .beauty, faces.count > 0, !aiRunning else { return }
+        facePicking = true
+        focusRect = nil
+        faceBoxImage = drawFaceBoxes()
+    }
+
+    private func drawFaceBoxes() -> UIImage? {
+        guard let image = baseUIImage else { return nil }
+        let size = image.size
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = image.scale
+        let line = max(2, max(size.width, size.height) * 0.0035)
+        return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            image.draw(at: .zero)
+            for (i, face) in faces.enumerated() {
+                let b = face.box
+                let r = CGRect(x: b.minX * size.width, y: b.minY * size.height, width: b.width * size.width, height: b.height * size.height)
+                    .insetBy(dx: -b.width * size.width * 0.18, dy: -b.height * size.height * 0.22)
+                let path = UIBezierPath(roundedRect: r, cornerRadius: min(r.width, r.height) * 0.12)
+                path.lineWidth = line
+                UIColor.black.withAlphaComponent(0.35).setStroke()
+                path.lineWidth = line * 2.2
+                path.stroke()
+                path.lineWidth = line
+                UIColor.white.setStroke()
+                path.stroke()
+                // 编号，和面板上的"第几张"对上。
+                let text = "\(i + 1)" as NSString
+                let font = UIFont.systemFont(ofSize: max(12, min(r.width * 0.32, max(size.width, size.height) * 0.03)), weight: .bold)
+                let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.black]
+                let t = text.size(withAttributes: attrs)
+                let tag = CGRect(x: r.minX, y: r.minY - t.height * 1.15, width: t.width + t.height * 0.7, height: t.height * 1.1)
+                    .offsetBy(dx: 0, dy: r.minY - t.height * 1.15 < 0 ? t.height * 1.15 + line : 0)
+                UIColor(red: 1, green: 0.72, blue: 0.2, alpha: 1).setFill()
+                UIBezierPath(roundedRect: tag, cornerRadius: tag.height * 0.3).fill()
+                text.draw(at: CGPoint(x: tag.midX - t.width / 2, y: tag.midY - t.height / 2), withAttributes: attrs)
+            }
+            _ = ctx
+        }
+    }
+
     func selectFace(_ index: Int) {
         guard faces.indices.contains(index), !aiRunning else { return }
+        facePicking = false
         guard index != faceIndex else { return updateFocus() }
         // 存下当前这张脸的状态
         faceStates[faceIndex] = FaceState(edit: currentAIEdit, style: beautyStyle, beauty: beauty, preset: beautyPreset)
@@ -1924,7 +1978,7 @@ final class EditorModel {
     /// 点画面：点到哪张脸就切到哪张。
     func tapFace(at point: CGPoint) {
         if rescueFace(at: point) { return }
-        guard tool == .beauty, !aiRunning, faces.count > 1 else { return }
+        guard tool == .beauty, !aiRunning, !detectingFaces else { return }
         var best: (index: Int, distance: CGFloat)?
         for (i, face) in faces.enumerated() {
             let area = face.box.insetBy(dx: -face.box.width * 0.35, dy: -face.box.height * 0.45)
@@ -1932,7 +1986,21 @@ final class EditorModel {
             let d = hypot(point.x - face.box.midX, point.y - face.box.midY)
             if best == nil || d < best!.distance { best = (i, d) }
         }
-        if let best { selectFace(best.index) }
+        if let best { return selectFace(best.index) }
+        // 点的不是已经找到的脸：在那儿放大了找，真找到脸就加进来并选中。
+        guard !faceRescuing else { return }
+        faceRescuing = true
+        Task {
+            if let big = await faceSource() {
+                let face = await Task.detached(priority: .userInitiated) { FaceFinder.at(point, in: big) }.value
+                if tool == .beauty, !face.contour.isEmpty || !face.leftEye.isEmpty,
+                   !faces.contains(where: { FaceFinder.same($0.box, face.box) }) {
+                    faces.append(face)
+                    selectFace(faces.count - 1)
+                }
+            }
+            faceRescuing = false
+        }
     }
 
     /// 所有脸当前的修改：先是各张脸的 AI 结果，再是各张脸的手动美颜。

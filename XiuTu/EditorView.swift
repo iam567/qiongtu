@@ -423,8 +423,8 @@ struct EditorView: View {
         case .some(.text), .some(.sticker), .some(.graphic):
             OverlayCanvas(model: model) { id in editingTextID = id }
         case .some(.beauty):
-            ZoomableCanvas(image: model.shownImage, handlers: nil, focus: model.focusRect,
-                           detail: model.comparing ? nil : model.detailImage, detailRect: model.detailRect,
+            ZoomableCanvas(image: model.facePicking ? (model.faceBoxImage ?? model.shownImage) : model.shownImage, handlers: nil, focus: model.focusRect,
+                           detail: model.comparing || model.facePicking ? nil : model.detailImage, detailRect: model.detailRect,
                            onViewport: { rect, pixels in model.setViewport(rect, pixels: pixels) },
                            onTap: { point in model.tapFace(at: point) })
                 .overlay(alignment: .bottomTrailing) { compareButton }
