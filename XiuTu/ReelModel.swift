@@ -215,6 +215,8 @@ final class ReelModel {
         var excluded = false
         /// 已经提交给 Higgsfield 的任务（退出再进来可以接着等）。
         var statusURL: String?
+        /// 重新导演：这一段拍分镜里的哪几个镜头。
+        var shots: [Int] = []
         /// 这一段用的是哪两张照片（调顺序时没变的段可以留着不重做）。
         var firstID: UUID?
         var lastID: UUID?
@@ -271,6 +273,8 @@ final class ReelModel {
         self.id = id
         folder = Self.draftRoot(kind).appendingPathComponent(id.uuidString, isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // 名师镜头拍成短片：默认 15 秒。
+        if kind == .masterShot { seconds = 15 }
     }
 
     // MARK: 草稿
@@ -295,6 +299,7 @@ final class ReelModel {
             var cost: Double?
             var excluded: Bool
             var statusURL: String?
+            var shots: [Int]?
         }
         var photos: [String]
         var videos: [String]
@@ -311,6 +316,8 @@ final class ReelModel {
         var libraryID: UUID?
         var submitted: Bool?
         var submittedAt: Date?
+        var plan: ShotPlan?
+        var filmMode: Bool?
     }
 
     /// 草稿文件夹里的一条任务的概况（启动时用来找后台任务和没做完的草稿）。
@@ -373,7 +380,11 @@ final class ReelModel {
     /// 草稿要存的东西变了没有（页面看着它，一变就存）。
     var draftSignature: String {
         let segs = segments.map { "\($0.status)\($0.clip?.lastPathComponent ?? "")\($0.excluded)\($0.statusURL ?? "")\($0.motion.rawValue)" }.joined(separator: ",")
-        return "\(submitted)|\(photos.map(\.url.lastPathComponent))|\(videos.map(\.url.lastPathComponent))|\(text)|\(motion.rawValue)|\(aspect.rawValue)|\(seconds)|\(segs)|\(output?.lastPathComponent ?? "")|\(director.rawValue)|\(camera.rawValue)"
+        let film = "\(filmMode)|\(shotPlan?.title ?? "")|\(shotPlan?.shots.count ?? 0)"
+        let media = photos.map(\.url.lastPathComponent).joined(separator: ",") + "|" + videos.map(\.url.lastPathComponent).joined(separator: ",")
+        let choices = [motion.rawValue, aspect.rawValue, String(seconds), director.rawValue, camera.rawValue].joined(separator: ",")
+        let out = output?.lastPathComponent ?? ""
+        return [String(submitted), film, media, text, choices, segs, out].joined(separator: "|")
     }
 
     /// 进页面时已经决定了接着编辑还是重新开始（之前不存，免得把旧草稿冲掉）。
@@ -400,13 +411,13 @@ final class ReelModel {
     private func writeDraft() {
         let segs = segments.map { s in
             Draft.Seg(first: s.first, last: s.last, motion: s.motion.rawValue, status: "\(s.status)", clip: s.clip?.lastPathComponent,
-                      error: s.error, cost: s.cost, excluded: s.excluded, statusURL: s.statusURL)
+                      error: s.error, cost: s.cost, excluded: s.excluded, statusURL: s.statusURL, shots: s.shots)
         }
         let d = Draft(photos: photos.map(\.url.lastPathComponent), videos: videos.map(\.url.lastPathComponent), text: text,
                       motion: motion.rawValue, aspect: aspect.rawValue, seconds: seconds, segments: segs,
                       output: output?.lastPathComponent, spent: spent, saved: Date(),
                       director: director.rawValue, camera: camera.rawValue, libraryID: libraryID,
-                      submitted: submitted, submittedAt: submittedAt)
+                      submitted: submitted, submittedAt: submittedAt, plan: shotPlan, filmMode: filmMode)
         guard let data = try? JSONEncoder().encode(d) else { return }
         try? data.write(to: folder.appendingPathComponent("draft.json"), options: .atomic)
     }
@@ -431,6 +442,8 @@ final class ReelModel {
         director = d.director.flatMap(ShotDirector.init(rawValue:)) ?? .wongKarWai
         camera = d.camera.flatMap(CinemaCamera.init(rawValue:)) ?? .auto
         libraryID = d.libraryID
+        shotPlan = d.plan
+        filmMode = d.filmMode ?? true
         submitted = d.submitted ?? !d.segments.isEmpty
         submittedAt = d.submittedAt ?? d.saved
         segments = d.segments.map { s in
@@ -442,6 +455,7 @@ final class ReelModel {
             seg.cost = s.cost
             seg.excluded = s.excluded
             seg.statusURL = s.statusURL
+            seg.shots = s.shots ?? []
             if seg.clip != nil {
                 seg.status = .done
             } else if s.status == "failed" {
@@ -521,11 +535,21 @@ final class ReelModel {
     var hf: HFSettings { HFSettings.shared }
     /// 这次用哪一类模型：大师重拍有视频就改视频，只有照片就一张张变成镜头。
     var capability: HFCapability {
-        kind == .masterShot ? (videos.isEmpty ? .frames : .videoEdit) : kind.capability
+        if isFilm { return .reference }
+        return kind == .masterShot ? (videos.isEmpty ? .frames : .videoEdit) : kind.capability
     }
 
+    /// 名师镜头·重新导演（默认）：AI 写分镜、按分镜重新拍成短片。false = 只调影调。
+    var filmMode = true
+    var isFilm: Bool { kind == .masterShot && filmMode }
+    /// 分镜。
+    var shotPlan: ShotPlan?
+    var planning = false
+    /// 关键帧传上去以后的地址（拍的时候当人物、场景参考）。
+    @ObservationIgnored private var filmRefs: [String] = []
+
     /// 一次只出一条（不分段）。
-    var isSingle: Bool { kind == .masterShot ? !videos.isEmpty : kind.single }
+    var isSingle: Bool { isFilm ? false : (kind == .masterShot ? !videos.isEmpty : kind.single) }
 
     var hfModel: HFModel { hf.model(capability) }
 
@@ -534,6 +558,7 @@ final class ReelModel {
         let m = hfModel
         if kind.needsLastFrame, m.lastField == nil { return "\(m.title) 不支持尾帧，\(kind.title)要换一个模型。" }
         if kind == .videoRemake, m.videosField == nil || m.maxVideos == 0 { return "\(m.title) 不能用视频参考，视频翻拍要换一个模型。" }
+        if isFilm, m.imagesField == nil || m.needsVideo { return "\(m.title) 不能按分镜拍，换一个模型。" }
         if kind == .masterShot {
             if !videos.isEmpty, photos.count > m.maxImages { return "\(m.title) 最多 \(m.maxImages) 张参考图。" }
             return nil
@@ -577,6 +602,7 @@ final class ReelModel {
     /// 滑动条能选几秒：改视频时是"截取前几秒"，其余是成片（每段）多长。
     var secondsRange: ClosedRange<Int> {
         let m = hfModel
+        if isFilm { return 5...60 }
         if trimsSource {
             let top = min(m.maxInput, Int((videoLength ?? Double(m.maxInput)).rounded(.down)))
             return m.minInput...max(m.minInput, top)
@@ -689,7 +715,106 @@ final class ReelModel {
         guard !todo.isEmpty else { return }
         error = nil
         output = nil
-        run(todo)
+        if isFilm { runFilm(todo) } else { run(todo) }
+    }
+
+    // MARK: 重新导演
+
+    /// 关键帧：有视频从视频里抽，只有照片就用照片。
+    private func filmFrames() async -> [CGImage] {
+        if let video = videos.first { return await DirectorFilm.keyframes(video.url) }
+        return photos.prefix(4).compactMap { p in
+            guard let src = CGImageSourceCreateWithURL(p.url as CFURL, nil) else { return nil }
+            return CGImageSourceCreateThumbnailAtIndex(src, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 1280,
+            ] as CFDictionary)
+        }
+    }
+
+    /// 让 AI 以这位导演的身份看视频、写分镜（没有能看图的 AI 就用模板）。
+    func makePlan() async {
+        planning = true
+        defer { planning = false }
+        let frames = await filmFrames()
+        let sheet = DirectorFilm.contactSheet(frames)
+        shotPlan = await DirectorFilm.plan(director: director, camera: camera, seconds: seconds, aspect: aspect, extra: text, sheet: sheet)
+        filmRefs = []
+        segments = []
+        output = nil
+    }
+
+    /// 按分镜拍：关键帧当参考，分几次拍，再剪成整条。
+    private func runFilm(_ indices: [Int]) {
+        guard let client = hf.client, let plan = shotPlan else { running = false; return }
+        running = true
+        let model = hfModel
+        let resolution = hf.resolution(model)
+        let director = self.director, camera = self.camera, aspect = self.aspect
+        task = Task { [weak self] in
+            guard let self else { return }
+            for i in indices { self.segments[i].status = .uploading }
+            do {
+                if self.filmRefs.isEmpty {
+                    let frames = await self.filmFrames()
+                    var urls: [String] = []
+                    for cg in frames {
+                        guard let jpeg = DirectorFilm.jpeg(cg) else { continue }
+                        urls.append(try await client.upload(jpeg))
+                    }
+                    guard !urls.isEmpty else { throw HFClient.Failure(text: "从视频里取不出画面。") }
+                    self.filmRefs = urls
+                }
+            } catch {
+                if !Task.isCancelled { self.fail(indices, error) }
+                self.running = false
+                return
+            }
+            let refs = self.filmRefs
+            await withTaskGroup(of: Void.self) { group in
+                for i in indices {
+                    let seg = self.segments[i], id = seg.id
+                    let body = DirectorFilm.body(model: model, plan: plan, shots: seg.shots, director: director, camera: camera,
+                                                 references: refs, aspect: aspect, resolution: resolution)
+                    let dest = self.folder.appendingPathComponent("\(id.uuidString).mp4")
+                    let mark: @Sendable (String) async -> Void = { [weak self] state in
+                        await self?.update(id) { $0.status = state == "in_progress" ? .running : .queued }
+                    }
+                    group.addTask { [weak self] in
+                        for attempt in 1...2 {
+                            do {
+                                let cost = await client.estimate(model.id, body)
+                                let status = try await client.submit(model.id, body)
+                                await self?.update(id) {
+                                    $0.status = .queued
+                                    $0.statusURL = status
+                                }
+                                let video = try await client.wait(status, progress: mark)
+                                let (tmp, _) = try await URLSession.shared.download(from: video)
+                                try? FileManager.default.removeItem(at: dest)
+                                try FileManager.default.moveItem(at: tmp, to: dest)
+                                await self?.finished(id, clip: dest, cost: cost)
+                                return
+                            } catch is CancellationError {
+                                return
+                            } catch let error as HFClient.Failure where attempt == 1 && (error.transient || error.generationFailed) {
+                                continue
+                            } catch {
+                                await self?.update(id) {
+                                    $0.status = .failed
+                                    $0.error = error.localizedDescription
+                                }
+                                return
+                            }
+                        }
+                    }
+                }
+            }
+            guard !Task.isCancelled else { return }
+            self.running = false
+            await self.stitch()
+        }
     }
 
     private func photosChanged() {
@@ -770,6 +895,14 @@ final class ReelModel {
         case .reference, .text, .videoRemake:
             return [Segment(first: 0, last: nil, motion: motion)]
         case .masterShot:
+            if isFilm {
+                guard let p = self.shotPlan else { return [Segment(first: 0, last: nil, motion: .auto)] }
+                return DirectorFilm.chunks(p, model: hfModel).map { group in
+                    var seg = Segment(first: 0, last: nil, motion: .auto)
+                    seg.shots = group
+                    return seg
+                }
+            }
             if !videos.isEmpty { return [Segment(first: 0, last: nil, motion: .auto)] }
             return photos.indices.map { i in
                 var seg = Segment(first: i, last: nil, motion: .auto)
@@ -840,10 +973,17 @@ final class ReelModel {
         case .reference, .videoRemake, .masterShot: guard !photos.isEmpty || !videos.isEmpty else { estimate = nil; return }
         default: guard photos.count >= kind.minPhotos else { estimate = nil; return }
         }
-        let parts = plan()
-        guard let first = parts.first else { estimate = nil; return }
         let sample = "https://example.com/frame.jpg"
+        // 重新导演：还没写分镜就按模板估（片长一样，价钱差不多）。
+        let filmPlan = isFilm ? (self.shotPlan ?? DirectorFilm.template(director: director, seconds: seconds)) : nil
+        let filmChunks = filmPlan.map { DirectorFilm.chunks($0, model: hfModel) } ?? []
+        let parts = isFilm ? filmChunks.map { _ in Segment(first: 0, last: nil, motion: .auto) } : plan()
+        guard let first = parts.first else { estimate = nil; return }
         func probe(seconds: Int? = nil, resolution: String? = nil) -> [String: Any] {
+            if let filmPlan, let chunk = filmChunks.first {
+                return DirectorFilm.body(model: hfModel, plan: filmPlan, shots: chunk, director: director, camera: camera,
+                                         references: [sample], aspect: aspect, resolution: resolution ?? hf.resolution(hfModel))
+            }
             switch kind {
             case .text: return body(first, first: nil, last: nil, seconds: seconds, resolution: resolution)
             case .masterShot where !videos.isEmpty:
@@ -892,6 +1032,22 @@ final class ReelModel {
     func start() {
         guard ready else { return }
         ReelCenter.askNotifications()
+        if isFilm {
+            // 先写分镜（没写过的话），再按分镜拍。
+            error = nil
+            output = nil
+            libraryID = nil
+            running = true
+            started = Date()
+            Task {
+                if shotPlan == nil { await makePlan() }
+                guard shotPlan != nil else { running = false; return }
+                segments = self.plan()
+                selectedSegment = nil
+                runFilm(segments.indices.map { $0 })
+            }
+            return
+        }
         error = nil
         output = nil
         libraryID = nil
@@ -909,14 +1065,14 @@ final class ReelModel {
         segments[i].clip = nil
         segments[i].error = nil
         output = nil
-        if isSingle { runSingle() } else { run([i]) }
+        if isFilm { runFilm([i]) } else if isSingle { runSingle() } else { run([i]) }
     }
 
     /// 剪好的整条收进作品库（同一个任务再剪就换掉原来那条）。
     private func archive(_ video: URL) async {
         let detail: String
         switch kind {
-        case .masterShot: detail = director.title + " · " + hfModel.title
+        case .masterShot: detail = director.title + (isFilm ? " · " + (shotPlan?.title ?? "短片") : " · " + hfModel.title)
         default: detail = hfModel.title + (isSingle ? "" : " · \(keptCount) 段")
         }
         let first = libraryID == nil

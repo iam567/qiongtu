@@ -179,6 +179,9 @@ struct ReelView: View {
         .onAppear {
             let env = ProcessInfo.processInfo.environment
             if let t = env["XIUTU_REEL_TEXT"] { model.text = t }
+            if env["XIUTU_REEL_PLAN"] != nil {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { Task { await model.makePlan() } }
+            }
             if env["XIUTU_REEL_LEAVE"] != nil {
                 // 调试：开始生成后离开页面，去任务列表看后台进度。
                 DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
@@ -298,7 +301,16 @@ struct ReelView: View {
                     segmentTools
                 }
             }
-            if kind == .masterShot { masterPicker }
+            if kind == .masterShot {
+                ReelSection(title: "拍法") {
+                    ReelSegmented(options: [.init(value: true, title: "重新导演", detail: "新分镜·新运镜"),
+                                            .init(value: false, title: "只调影调", detail: "构图运镜不变")],
+                                  selection: model.filmMode) { model.filmMode = $0 }
+                }
+                .disabled(model.running)
+                masterPicker
+                if model.isFilm { storyboard }
+            }
             if kind != .beforeAfter, kind != .masterShot {
                 ReelSection(title: "运镜") {
                     HScroll {
@@ -349,6 +361,13 @@ struct ReelView: View {
         .onAppear { clampSeconds() }
         .onChange(of: hf.modelID(model.capability)) { clampSeconds() }
         .onChange(of: model.videoLength) { clampSeconds() }
+        .onChange(of: model.seconds) {
+            // 改了片长：分镜的镜头时长跟着拉伸。
+            guard model.isFilm, !model.running, var plan = model.shotPlan, plan.total != model.seconds else { return }
+            DirectorFilm.fit(&plan.shots, to: model.seconds)
+            model.shotPlan = plan
+        }
+        .onChange(of: model.director) { if model.isFilm, !model.running { model.shotPlan = nil } }
     }
 
     /// 进度一句话：只出一条时说排队还是在生成，分段的说完成了几段。
@@ -390,7 +409,7 @@ struct ReelView: View {
     /// 时长滑动条：想要几秒就几秒；改视频时是截取原视频的前几秒。
     private var durationSlider: some View {
         let range = model.secondsRange
-        let title = model.trimsSource ? "截取原视频" : (model.isSingle ? "时长" : "每段时长")
+        let title = model.isFilm ? "片长" : (model.trimsSource ? "截取原视频" : (model.isSingle ? "时长" : "每段时长"))
         let price = ReelModel.money(model.estimate)
         return ReelSection(title: title, trailing: price) {
             HStack(spacing: 12) {
@@ -470,7 +489,7 @@ struct ReelView: View {
     private var modelRow: some View {
         HStack(spacing: 8) {
             Menu {
-                ForEach(model.capability.models.filter { (!kind.needsLastFrame || $0.lastField != nil) && (kind != .videoRemake || ($0.videosField != nil && $0.maxVideos > 0)) }) { m in
+                ForEach(model.capability.models.filter { (!kind.needsLastFrame || $0.lastField != nil) && (kind != .videoRemake || ($0.videosField != nil && $0.maxVideos > 0)) && (!model.isFilm || ($0.imagesField != nil && !$0.needsVideo)) }) { m in
                     Button { hf.setModel(m.id, for: model.capability) } label: {
                         if hf.modelID(model.capability) == m.id { Label(m.title, systemImage: "checkmark") } else { Text(m.title) }
                     }
@@ -552,6 +571,62 @@ struct ReelView: View {
                 if kind == .reference { videoTiles }
             }
             .padding(.vertical, 2)
+        }
+    }
+
+    /// 重新导演的分镜：导演看了视频写的（或模板），可以换一版。
+    @ViewBuilder
+    private var storyboard: some View {
+        ReelSection(title: "分镜", trailing: model.shotPlan.map { "\($0.shots.count) 个镜头 · \($0.total) 秒" }) {
+            VStack(alignment: .leading, spacing: 10) {
+                if model.planning {
+                    HStack(spacing: 10) {
+                        ProgressView().tint(.white)
+                        Text("\(model.director.title)在看你的素材、写分镜…").font(.system(size: 13))
+                    }
+                    .padding(.vertical, 6)
+                } else if let plan = model.shotPlan {
+                    if !plan.title.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("《\(plan.title)》").font(.system(size: 14, weight: .semibold))
+                            if !plan.logline.isEmpty {
+                                Text(plan.logline).font(.system(size: 12)).foregroundStyle(Color.white.opacity(0.75))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                    ForEach(Array(plan.shots.enumerated()), id: \.element.id) { index, shot in
+                        HStack(alignment: .top, spacing: 10) {
+                            Text("\(index + 1)")
+                                .font(.system(size: 11, weight: .bold)).monospacedDigit()
+                                .foregroundStyle(.black)
+                                .frame(width: 20, height: 20)
+                                .background(Theme.accent, in: Circle())
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(shot.zh).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+                                Text("\(shot.seconds) 秒").font(.system(size: 10)).monospacedDigit().foregroundStyle(Theme.dim)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                    }
+                }
+                if !model.planning {
+                    Button { Task { await model.makePlan() } } label: {
+                        Label(model.shotPlan == nil ? "先看分镜" : "换一版分镜", systemImage: "list.bullet.rectangle")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity, minHeight: 36)
+                            .background(Theme.chip, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(alignment: .topTrailing) {
+                                if AISettings.shared.isConfigured(.openai) { CornerBadge(text: "AI").offset(x: -6, y: -5) }
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(model.running || (model.videos.isEmpty && model.photos.isEmpty))
+                }
+            }
+            .padding(12)
+            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
         }
     }
 

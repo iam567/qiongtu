@@ -1,0 +1,190 @@
+import AVFoundation
+import CoreImage
+import SwiftUI
+
+/// 名师镜头·重新导演：看懂原视频，用这位导演的想法重新设计分镜（构图、运镜、景别切换、一点故事），
+/// 主角和场景不变，按分镜拍成一部完整的小短片。
+struct ShotPlan: Codable, Equatable {
+    struct Shot: Codable, Equatable, Identifiable {
+        var id = UUID()
+        var seconds: Int
+        /// 给人看的：景别、运镜、动作。
+        var zh: String
+        /// 给视频模型的英文。
+        var en: String
+    }
+
+    var title: String
+    var logline: String
+    var shots: [Shot]
+    /// 是 AI 看了视频写的，还是通用模板。
+    var fromAI: Bool
+
+    var total: Int { shots.reduce(0) { $0 + $1.seconds } }
+}
+
+enum DirectorFilm {
+    // MARK: 关键帧
+
+    /// 从视频里均匀抽几帧（人物、场景的参考，也给 AI 看）。
+    static func keyframes(_ url: URL, count: Int = 4) async -> [CGImage] {
+        let asset = AVURLAsset(url: url)
+        guard let length = try? await asset.load(.duration).seconds, length > 0 else { return [] }
+        let gen = AVAssetImageGenerator(asset: asset)
+        gen.appliesPreferredTrackTransform = true
+        gen.maximumSize = CGSize(width: 1280, height: 1280)
+        var out: [CGImage] = []
+        for i in 0..<count {
+            let t = length * (Double(i) + 0.5) / Double(count)
+            if let cg = try? await gen.image(at: CMTime(seconds: t, preferredTimescale: 600)).image { out.append(cg) }
+        }
+        return out
+    }
+
+    static func jpeg(_ cg: CGImage, quality: CGFloat = 0.9) -> Data? {
+        UIImage(cgImage: cg).jpegData(compressionQuality: quality)
+    }
+
+    /// 几帧拼成一张 2×2 的图给 AI 看。
+    static func contactSheet(_ frames: [CGImage]) -> Data? {
+        guard let first = frames.first else { return nil }
+        let cellW: CGFloat = 640, cellH = cellW * CGFloat(first.height) / CGFloat(max(first.width, 1))
+        let cols = frames.count > 1 ? 2 : 1, rows = Int(ceil(Double(frames.count) / Double(cols)))
+        let size = CGSize(width: cellW * CGFloat(cols), height: cellH * CGFloat(rows))
+        let image = UIGraphicsImageRenderer(size: size).image { _ in
+            for (i, cg) in frames.enumerated() {
+                let r = CGRect(x: CGFloat(i % cols) * cellW, y: CGFloat(i / cols) * cellH, width: cellW, height: cellH)
+                UIImage(cgImage: cg).draw(in: r)
+            }
+        }
+        return image.jpegData(compressionQuality: 0.85)
+    }
+
+    // MARK: 分镜
+
+    /// 让能看图的 AI 以这位导演的身份写分镜；没有可用的就用模板。
+    static func plan(director: ShotDirector, camera: CinemaCamera, seconds: Int, aspect: ReelAspect, extra: String,
+                     sheet: Data?) async -> ShotPlan {
+        var allowAI = true
+        #if DEBUG
+        // 调试接 Higgsfield 模拟接口时：只有 OpenAI 也指到模拟服务器才调看图，免得用到真的 Key。
+        if HFSettings.mockFlag, ProcessInfo.processInfo.environment["XIUTU_TEST_BASE"] == nil { allowAI = false }
+        #endif
+        if allowAI, let sheet, let endpoint = await MainActor.run(body: { AISettings.shared.isConfigured(.openai) ? AISettings.shared.endpoint(.openai) : nil }) {
+            let shape = aspect == .portrait ? "vertical 9:16" : (aspect == .landscape ? "horizontal 16:9" : "square 1:1")
+            var ask = """
+            You are the film director \(director.style).
+            The image shows frames from a casual phone video. Re-direct it as a short film of exactly \(seconds) seconds, \(shape) format.
+            Keep the same protagonist(s) (face, hair, clothes) and the same location, but invent your own small story beat and design a completely new shot list in your signature style: composition, shot sizes, camera movement, lens, lighting, pacing and cuts between angles. Do not just copy the original framing.
+            """
+            if let cam = camera.english { ask += "\nShoot it on a \(cam)." }
+            let more = extra.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !more.isEmpty { ask += "\nThe user also wants: \(more)" }
+            ask += """
+
+            Return JSON only, no markdown:
+            {"title_zh": "片名（中文，短）", "logline_zh": "一句话故事（中文）", "shots": [{"seconds": 3, "zh": "中文一句：景别、运镜、人物在做什么", "en": "English prompt for a video model: shot size, camera move, the same person doing what, lighting and mood"}]}
+            Use 3 to 6 shots; each shot 2 to 8 seconds; the seconds must add up to \(seconds).
+            """
+            if let text = try? await AIClient.look(endpoint, prompt: ask, jpeg: sheet), let plan = parse(text, seconds: seconds) {
+                return plan
+            }
+        }
+        return template(director: director, seconds: seconds)
+    }
+
+    private static func parse(_ text: String, seconds: Int) -> ShotPlan? {
+        guard let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"),
+              let data = String(text[start...end]).data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let list = json["shots"] as? [[String: Any]], !list.isEmpty else { return nil }
+        var shots = list.prefix(8).compactMap { s -> ShotPlan.Shot? in
+            guard let en = s["en"] as? String, !en.isEmpty else { return nil }
+            let sec = (s["seconds"] as? Int) ?? Int((s["seconds"] as? Double) ?? 3)
+            return ShotPlan.Shot(seconds: max(2, min(10, sec)), zh: (s["zh"] as? String) ?? en, en: en)
+        }
+        guard !shots.isEmpty else { return nil }
+        fit(&shots, to: seconds)
+        return ShotPlan(title: (json["title_zh"] as? String) ?? "", logline: (json["logline_zh"] as? String) ?? "", shots: shots, fromAI: true)
+    }
+
+    /// 镜头时长加起来对上片长。
+    static func fit(_ shots: inout [ShotPlan.Shot], to seconds: Int) {
+        guard !shots.isEmpty else { return }
+        // 片长太短放不下这么多镜头（每个至少 2 秒）：去掉后面的。
+        while shots.count > 1, shots.count * 2 > seconds { shots.removeLast() }
+        var diff = seconds - shots.reduce(0) { $0 + $1.seconds }
+        var i = 0
+        while diff != 0, i < 200 {
+            let k = i % shots.count
+            if diff > 0 { shots[k].seconds += 1; diff -= 1 } else if shots[k].seconds > 2 { shots[k].seconds -= 1; diff += 1 }
+            i += 1
+        }
+    }
+
+    /// 没有能看图的 AI 时：按这位导演的风格套一个通用分镜。
+    static func template(director: ShotDirector, seconds: Int) -> ShotPlan {
+        let base: [(String, String)] = [
+            ("远景开场：交代人物所在的地方，镜头缓缓推进", "Establishing wide shot of the same place, the same person small in frame, slow push-in"),
+            ("中景：跟着人物移动，看清她在做什么", "Medium tracking shot following the same person as they move through the place"),
+            ("特写：脸和眼神，浅景深", "Intimate close-up on the same person's face and eyes, shallow depth of field"),
+            ("细节特写：手、衣服或身边的物件", "Detail insert shot of the person's hands, clothes or an object nearby"),
+            ("过肩或侧面中景：换一个角度看人物和环境", "Over-the-shoulder or profile medium shot from a new angle, showing the person and the place"),
+            ("收尾：拉远或升起，人物留在画面里", "Final shot: the camera pulls back or rises, leaving the person in the wide frame"),
+        ]
+        let n = min(base.count, max(3, seconds / 4))
+        var shots = base.prefix(n - 1).map { ShotPlan.Shot(seconds: 3, zh: $0.0, en: $0.1) }
+        shots.append(ShotPlan.Shot(seconds: 3, zh: base[base.count - 1].0, en: base[base.count - 1].1))
+        fit(&shots, to: seconds)
+        return ShotPlan(title: "\(director.title)式短片", logline: "按\(director.title)的拍法重新拍这一段", shots: shots, fromAI: false)
+    }
+
+    // MARK: 拍
+
+    /// 分镜按模型一次能拍多长分成几次（Kling O3 多镜头：最多 6 个、15 秒）。
+    static func chunks(_ plan: ShotPlan, model: HFModel) -> [[Int]] {
+        let maxSeconds = model.maxSeconds, maxShots = model.id.hasPrefix("kling-video/o3") ? 6 : 8
+        var out: [[Int]] = [], cur: [Int] = [], sum = 0
+        for (i, shot) in plan.shots.enumerated() {
+            if !cur.isEmpty, sum + shot.seconds > maxSeconds || cur.count >= maxShots {
+                out.append(cur)
+                cur = []
+                sum = 0
+            }
+            cur.append(i)
+            sum += shot.seconds
+        }
+        if !cur.isEmpty { out.append(cur) }
+        return out
+    }
+
+    /// 一次请求的内容：多镜头的 Kling 用 multi_prompt，其余把分镜写进一段话里（硬切）。
+    static func body(model: HFModel, plan: ShotPlan, shots: [Int], director: ShotDirector, camera: CinemaCamera,
+                     references: [String], aspect: ReelAspect, resolution: String?) -> [String: Any] {
+        var b: [String: Any] = model.extra
+        if let o = model.resolutionOptions, let r = resolution { b[o.field] = r }
+        let picked = shots.map { plan.shots[$0] }
+        let total = picked.reduce(0) { $0 + $1.seconds }
+        let keep = "Keep exactly the same person (face, hair, body, clothes) and the same location as the reference images. Realistic, cinematic, no added film grain, no text, captions or watermarks."
+        var style = "A short film directed by \(director.style)."
+        if let cam = camera.english { style += " Shot on a \(cam)." }
+        if model.id == "kling-video/o3/image-reference" {
+            b["prompt"] = String((style + " " + keep).prefix(2400))
+            b["multi_shots"] = true
+            b["shot_type"] = "customize"
+            b["multi_prompt"] = picked.map { ["prompt": String($0.en.prefix(500)), "duration": $0.seconds] as [String: Any] }
+        } else {
+            var t = style + " \(picked.count) shots with hard cuts between them, each a new camera angle:"
+            var at = 0
+            for (n, s) in picked.enumerated() {
+                t += "\nShot \(n + 1) (\(at)–\(at + s.seconds)s): \(s.en)"
+                at += s.seconds
+            }
+            b["prompt"] = t + "\n" + keep
+        }
+        if let field = model.imagesField { b[field] = Array(references.prefix(max(1, model.maxImages))) }
+        b["duration"] = min(max(total, model.minSeconds), model.maxSeconds)
+        if model.aspects.contains(aspect.rawValue) { b["aspect_ratio"] = aspect.rawValue }
+        return b
+    }
+}
