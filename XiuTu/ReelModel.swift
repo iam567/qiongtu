@@ -739,7 +739,10 @@ final class ReelModel {
         defer { planning = false }
         let frames = await filmFrames()
         let sheet = DirectorFilm.contactSheet(frames)
-        shotPlan = await DirectorFilm.plan(director: director, camera: camera, seconds: seconds, aspect: aspect, extra: text, sheet: sheet)
+        // 本机先看有没有人（不花钱）：没有人就当空镜拍。
+        let people = await Task.detached(priority: .userInitiated) { frames.contains { MasterCompose.hasPerson(in: $0) } }.value
+        shotPlan = await DirectorFilm.plan(director: director, camera: camera, seconds: seconds, aspect: aspect, extra: text,
+                                           sheet: sheet, people: people)
         filmRefs = []
         segments = []
         output = nil

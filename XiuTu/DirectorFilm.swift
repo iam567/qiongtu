@@ -19,6 +19,10 @@ struct ShotPlan: Codable, Equatable {
     var shots: [Shot]
     /// 是 AI 看了视频写的，还是通用模板。
     var fromAI: Bool
+    /// 画面里有没有人；false = 空镜（不能加人）。
+    var people: Bool?
+
+    var hasPeople: Bool { people ?? true }
 
     var total: Int { shots.reduce(0) { $0 + $1.seconds } }
 }
@@ -64,7 +68,7 @@ enum DirectorFilm {
 
     /// 让能看图的 AI 以这位导演的身份写分镜；没有可用的就用模板。
     static func plan(director: ShotDirector, camera: CinemaCamera, seconds: Int, aspect: ReelAspect, extra: String,
-                     sheet: Data?) async -> ShotPlan {
+                     sheet: Data?, people: Bool) async -> ShotPlan {
         var allowAI = true
         #if DEBUG
         // 调试接 Higgsfield 模拟接口时：只有 OpenAI 也指到模拟服务器才调看图，免得用到真的 Key。
@@ -75,7 +79,10 @@ enum DirectorFilm {
             var ask = """
             You are the film director \(director.style).
             The image shows frames from a casual phone video. Re-shoot it as \(seconds) seconds of cinema, \(shape) format.
-            Keep the same person(s) (face, hair, clothes) and the same location. This is NOT about writing a full story: just give it real cinematic shot design and a hint of feeling, the way you would film this moment — composition, shot size, camera movement, lens, lighting and pacing in your signature style, so even a few seconds feel like a moment from one of your films. Do not just copy the original framing.
+            \(people
+                ? "Keep the same person(s) (face, hair, clothes) and the same location."
+                : "This is an EMPTY SHOT: there are no people. Keep the same place and objects and do not add any people, figures or silhouettes. Film it the way you film your empty shots: \(director.emptyStyle).")
+            This is NOT about writing a full story: just give it real cinematic shot design and a hint of feeling, the way you would film this moment — composition, shot size, camera movement, lens, lighting and pacing in your signature style, so even a few seconds feel like a moment from one of your films. Do not just copy the original framing.
             Use \(shotRange(seconds)) shot(s).
             """
             if let cam = camera.english { ask += "\nShoot it on a \(cam)." }
@@ -87,11 +94,12 @@ enum DirectorFilm {
             {"idea_zh": "一句中文：这段镜头想要的感觉（不要编故事）", "shots": [{"seconds": 3, "zh": "中文一句：景别、运镜、人物在做什么", "en": "English prompt for a video model: shot size, camera move, the same person doing what, lighting and mood"}]}
             Each shot at least 2 seconds; the seconds must add up to \(seconds).
             """
-            if let text = try? await AIClient.look(endpoint, prompt: ask, jpeg: sheet), let plan = parse(text, seconds: seconds) {
+            if let text = try? await AIClient.look(endpoint, prompt: ask, jpeg: sheet), var plan = parse(text, seconds: seconds) {
+                plan.people = people
                 return plan
             }
         }
-        return template(director: director, seconds: seconds)
+        return template(director: director, seconds: seconds, people: people)
     }
 
     private static func parse(_ text: String, seconds: Int) -> ShotPlan? {
@@ -146,7 +154,8 @@ enum DirectorFilm {
     }
 
     /// 没有能看图的 AI 时：按这位导演的风格套一个通用分镜。
-    static func template(director: ShotDirector, seconds: Int) -> ShotPlan {
+    static func template(director: ShotDirector, seconds: Int, people: Bool = true) -> ShotPlan {
+        if !people { return emptyTemplate(director: director, seconds: seconds) }
         let base: [(String, String)] = [
             ("远景开场：交代人物所在的地方，镜头缓缓推进", "Establishing wide shot of the same place, the same person small in frame, slow push-in"),
             ("中景：跟着人物移动，看清她在做什么", "Medium tracking shot following the same person as they move through the place"),
@@ -164,7 +173,28 @@ enum DirectorFilm {
             shots.append(ShotPlan.Shot(seconds: 3, zh: base[base.count - 1].0, en: base[base.count - 1].1))
         }
         fit(&shots, to: seconds)
-        return ShotPlan(title: "", logline: "按\(director.title)的拍法重新拍这一段", shots: shots, fromAI: false)
+        return ShotPlan(title: "", logline: "按\(director.title)的拍法重新拍这一段", shots: shots, fromAI: false, people: true)
+    }
+
+    /// 空镜的通用分镜：环境、光影和质感、缓慢的移动、静止的收尾，全程没有人。
+    static func emptyTemplate(director: ShotDirector, seconds: Int) -> ShotPlan {
+        let base: [(String, String)] = [
+            ("环境远景：交代这个地方，镜头几乎不动", "Wide establishing empty shot of the same place, almost static, no people, \(director.emptyStyle)"),
+            ("光影特写：光落在墙面、地面或物件上", "Close-up of light falling on surfaces and objects of the same place, no people, \(director.emptyStyle)"),
+            ("质感细节：风、水、雾或灯光的变化", "Detail shot of texture and subtle motion — wind, water, haze or flickering light — in the same place, no people"),
+            ("缓慢摇移：换一个角度扫过空间", "Slow pan across the same empty space from a new angle, no people"),
+            ("静止收尾：一个讲究的空镜构图停住", "Final locked-off empty frame with a carefully composed view of the same place, no people"),
+        ]
+        let n = min(base.count, maxShots(seconds))
+        var shots: [ShotPlan.Shot]
+        if n == 1 {
+            shots = [ShotPlan.Shot(seconds: seconds, zh: "一个空镜：慢慢推进，光影在画面里流动", en: "One empty shot of the same place with a slow push-in, light moving across the frame, no people, \(director.emptyStyle)")]
+        } else {
+            shots = base.prefix(n - 1).map { ShotPlan.Shot(seconds: 3, zh: $0.0, en: $0.1) }
+            shots.append(ShotPlan.Shot(seconds: 3, zh: base[base.count - 1].0, en: base[base.count - 1].1))
+        }
+        fit(&shots, to: seconds)
+        return ShotPlan(title: "", logline: "\(director.title)式的空镜", shots: shots, fromAI: false, people: false)
     }
 
     // MARK: 拍
@@ -193,7 +223,10 @@ enum DirectorFilm {
         if let o = model.resolutionOptions, let r = resolution { b[o.field] = r }
         let picked = shots.map { plan.shots[$0] }
         let total = picked.reduce(0) { $0 + $1.seconds }
-        let keep = "Keep exactly the same person (face, hair, body, clothes) and the same location as the reference images. Realistic, cinematic, no added film grain, no text, captions or watermarks."
+        let keep = (plan.hasPeople
+            ? "Keep exactly the same person (face, hair, body, clothes) and the same location as the reference images."
+            : "Empty shot: keep the same place and objects as the reference images and do not add any people, figures or silhouettes. Shoot it in this director's empty-shot style: \(director.emptyStyle).")
+            + " Realistic, cinematic, no added film grain, no text, captions or watermarks."
         var style = "A cinematic moment directed by \(director.style)."
         if let cam = camera.english { style += " Shot on a \(cam)." }
         if model.id == "kling-video/o3/image-reference" {

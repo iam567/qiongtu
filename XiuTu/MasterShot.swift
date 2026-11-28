@@ -53,6 +53,29 @@ enum ShotDirector: String, CaseIterable, Identifiable {
         }
     }
 
+    /// 这位拍空镜（没有人）的习惯（英文给模型看）。
+    var emptyStyle: String {
+        switch self {
+        case .wongKarWai: return "neon signs reflected in wet streets, ticking clocks, smoky narrow corridors, rain on windows, blurred passing lights"
+        case .cameron: return "epic vistas, water and sky, sweeping aerial moves revealing enormous scale"
+        case .nolan: return "vast grounded landscapes and architecture, practical light, quiet tension, IMAX scale"
+        case .villeneuve: return "monumental landscapes and brutalist architecture swallowed by fog and haze, tiny scale against huge forms"
+        case .deakins: return "silhouetted shapes against glowing skies, a single window of warm light in the dark, clean geometric frames"
+        case .lubezki: return "nature in natural light: sun flaring through trees, wind in grass, slow floating moves close to textures"
+        case .wesAnderson: return "perfectly symmetrical facades and interiors, pastel colors, flat frontal framing, tidy miniature-like composition"
+        case .kubrick: return "one-point-perspective corridors and rooms, cold symmetry, slow gliding forward move"
+        case .fincher: return "cold empty rooms and streets at night, precise locked-off frames, green-yellow tint, ominous stillness"
+        case .spielberg: return "god rays through haze, glowing skies, a sense of wonder, gentle crane up"
+        case .ridleyScott: return "smoke and haze with shafts of light, textured surfaces, painterly epic wide shots"
+        case .michaelMann: return "city at night from above and at street level, sodium and cyan lights, glittering skylines, cool digital night"
+        case .zhangYimou: return "bold fields of color, red lanterns, fabric moving in wind, grand symmetrical spaces"
+        case .iwai: return "soft light through windows and curtains, snow or petals drifting, airy overexposed skies"
+        case .koreeda: return "quiet everyday objects, sunlight through curtains, a kitchen or street at rest, warm stillness"
+        case .hou: return "long static shots of lamps, doorways and rooms seen through layers, light changing slowly"
+        case .sofiaCoppola: return "hotel windows over a city, pastel interiors, soft daylight, lingering melancholy stillness"
+        }
+    }
+
     /// 这位的拍法（英文给模型看）：光线、色彩、镜头、运动、常用的机器。
     var style: String {
         switch self {
@@ -134,7 +157,7 @@ enum MasterShot {
             ? "Recreate the reference video as a new, longer or shorter cinematic shot with the same people, actions and place, as if it were filmed by \(director.style)."
             : "Re-shoot this phone video as if it were filmed by \(director.style)."
         if let cam = camera.english { text += " Use a \(cam)." }
-        text += " Keep exactly the same people (faces, hair, body and clothing), the same actions and their timing, and the same place; do not add or remove people or objects."
+        text += " Keep exactly the same people if there are any (faces, hair, body and clothing), the same actions and their timing, and the same place; do not add or remove people or objects. If there are no people, keep it an empty shot with no people."
         text += " Change only the cinematography: lighting, color grade, lens character and depth of field, stabilized and intentional camera feel, and refined composition. Remove the phone-video look (over-sharpening, HDR, digital noise and jitter)."
         text += " Cinematic and realistic, no added film grain, no text, captions, watermarks or logos."
         let more = extra.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -146,7 +169,7 @@ enum MasterShot {
     static func photoPrompt(_ director: ShotDirector, camera: CinemaCamera, extra: String) -> String {
         var text = "Turn this photo into a short cinematic shot, as if it were filmed by \(director.style)."
         if let cam = camera.english { text += " Use a \(cam)." }
-        text += " Keep exactly the same people (faces, hair, body and clothing), their pose and the same place; only add the natural, subtle motion and the camera move this director would use."
+        text += " Keep exactly the same people if there are any (faces, hair, body and clothing), their pose and the same place; do not add people to an empty scene. Only add the natural, subtle motion and the camera move this director would use."
         text += " Professional cinematography: lighting, color grade, lens character and depth of field in this director's style."
         text += " Cinematic and realistic, no added film grain, no text, captions, watermarks or logos."
         let more = extra.trimmingCharacters(in: .whitespacesAndNewlines)
