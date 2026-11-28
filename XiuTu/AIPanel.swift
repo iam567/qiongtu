@@ -137,6 +137,10 @@ struct AIPanel: View {
     /// AI 修手：涂住手，再点开始。
     private var handPanel: some View {
         VStack(spacing: 12) {
+            ChipRow(items: HandKind.allCases, title: \.title, isSelected: { $0 == model.handKind }) { model.handKind = $0 }
+            if model.handKind == .female {
+                ChipRow(items: HandLook.allCases, title: \.title, isSelected: { $0 == model.handLook }) { model.handLook = $0 }
+            }
             brushRow
             HStack(spacing: 10) {
             Button { model.aiHandFix = false } label: {

@@ -310,7 +310,7 @@ struct RetouchPanel: View {
 
 extension EditorModel {
     static let handPrompt = "涂抹区域里的手画错了（手指数量、长短、关节或形状不对）。把涂抹区域里的手改成一只自然、解剖正确的手：五根手指，长短粗细和关节正确，指甲自然，" +
-        "新的手和原来那只手一样大：手掌比手腕略宽，手指伸到原来手指所在的位置，不要画成小一号的手；朝向、姿势和手腕、手臂衔接得上；肤色、光线方向、明暗和清晰度与手臂一致。原来画坏的那只手要完全去掉，不能留下轮廓、残影、重影或半透明的痕迹，手旁边露出来的背景按周围自然补全。" +
+        "新的手按真实比例画，至少和原来那只手一样大：手腕到中指指尖的长度大约等于这个人的脸长（下巴到发际线），手掌比手腕略宽，手指伸到原来手指所在的位置，不要画成小一号的手；朝向、姿势和手腕、手臂衔接得上；肤色、光线方向、明暗和清晰度与手臂一致。原来画坏的那只手要完全去掉，不能留下轮廓、残影、重影或半透明的痕迹，手旁边露出来的背景按周围自然补全。" +
         "区域外、袖子、首饰和背景都不变，结果是一张真实的照片。"
 
     /// AI 修手：先把手动消除做的保留成一步，再去涂手。
@@ -328,10 +328,57 @@ extension EditorModel {
             aiError = "先涂住要修的手。"
             return
         }
-        aiPrompt = Self.handPrompt
+        aiPrompt = Self.handPrompt + handKind.prompt(handLook)
         aiPresetTitle = "修手"
         aiToneOnly = false
         aiPart = nil
         runAI()
+    }
+}
+
+/// AI 修手画成谁的手。
+enum HandKind: String, CaseIterable, Identifiable {
+    case female, male, child
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .female: return "女生"
+        case .male: return "男生"
+        case .child: return "小孩"
+        }
+    }
+
+    func prompt(_ look: HandLook) -> String {
+        switch self {
+        case .female: return look.prompt
+        case .male: return "这是成年男生的手：手掌宽厚、手指粗细适中、骨节分明，指甲短而干净，不做美甲。"
+        case .child: return "这是小孩子的手：手掌和手指短小圆润、有点肉肉的，皮肤细嫩，指甲小而短，大小按这个孩子的身体比例。"
+        }
+    }
+}
+
+/// 女生的手是什么样的。
+enum HandLook: String, CaseIterable, Identifiable {
+    case natural, slender, nails
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .natural: return "自然"
+        case .slender: return "修长"
+        case .nails: return "美甲"
+        }
+    }
+
+    var prompt: String {
+        switch self {
+        case .natural:
+            return "这是成年女生的手：手指纤细、骨节小而不明显、皮肤细腻，指甲干净自然、修成圆润的椭圆形、略带光泽。"
+        case .slender:
+            return "这是成年女生纤细修长的手：手指细长匀称、指尖微微收细、骨节不明显，手背和手腕纤细，指甲修长、椭圆形、自然光泽，姿态优雅放松。"
+        case .nails:
+            return "这是成年女生的手：手指纤细修长、骨节不明显；指甲留中等长度并做了精致的美甲——原来的指甲有美甲就保持同样的颜色和款式，没有就做和照片色调相配的裸粉色单色美甲，光亮有质感。"
+        }
     }
 }

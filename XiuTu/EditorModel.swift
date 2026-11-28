@@ -124,6 +124,13 @@ final class EditorModel {
     var retouchState = RetouchState()
     /// AI 修手：面板只留涂抹和开始。
     var aiHandFix = false
+    /// AI 修手画成谁的手（记住上次选的）。
+    var handKind = HandKind(rawValue: UserDefaults.standard.string(forKey: "handKind") ?? "") ?? .female {
+        didSet { UserDefaults.standard.set(handKind.rawValue, forKey: "handKind") }
+    }
+    var handLook = HandLook(rawValue: UserDefaults.standard.string(forKey: "handLook") ?? "") ?? .natural {
+        didSet { UserDefaults.standard.set(handLook.rawValue, forKey: "handLook") }
+    }
     var bodyToneState = BodyToneState()
     var smartCropState = SmartCropState()
     @ObservationIgnored var smartCropTask: Task<Void, Never>?

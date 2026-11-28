@@ -244,6 +244,7 @@ struct EditorView: View {
                        let preset = group.presets.first(where: { $0.title == "短发" }) {
                         model.startAIPreset(preset, group: group)
                     }
+                    if group == .fix, ProcessInfo.processInfo.environment["XIUTU_HAND"] != nil { model.aiHandFix = true }
                     if let m = ProcessInfo.processInfo.environment["XIUTU_MASTER"], let preset = AIPresetGroup.master.presets.first(where: { $0.title == m }) {
                         model.startMaster(preset)
                     }
