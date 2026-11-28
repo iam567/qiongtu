@@ -9,6 +9,8 @@ enum HFCapability: String, CaseIterable, Identifiable {
     case reference
     /// 文字生成：只有一句话。
     case text
+    /// 视频改风格：输入一段视频，按描述重拍（动作、人物不变）。
+    case videoEdit
 
     var id: String { rawValue }
 
@@ -17,6 +19,7 @@ enum HFCapability: String, CaseIterable, Identifiable {
         case .frames: return "图生视频（照片转场、运镜混剪、修图前后）"
         case .reference: return "参考生成（图片、视频参考）"
         case .text: return "文字生成"
+        case .videoEdit: return "视频改风格（名师镜头）"
         }
     }
 
@@ -44,6 +47,11 @@ struct HFModel: Identifiable, Equatable {
     var needsVideo = false
     /// Cinema Studio 有运镜参数。
     var cameraField: String?
+    /// 视频改风格：原视频的字段名、是不是数组、能接受多长的视频（秒）。
+    var sourceField: String?
+    var sourceArray = false
+    var minInput = 3
+    var maxInput = 15
     var minSeconds = 4
     var maxSeconds = 15
     /// 能指定画幅的模型：可选的画幅（"9:16" 这种）；空 = 跟着输入图片。
@@ -60,7 +68,7 @@ struct HFModel: Identifiable, Equatable {
         if id.hasPrefix("wan/v2.7") { return ("resolution", ["720p", "1080p"]) }
         if id.hasPrefix("alibaba/wan-3.0") { return ("resolution", ["480p", "720p", "1080p"]) }
         if id.hasPrefix("higgsfield/cinema-studio") { return ("resolution", ["480p", "720p"]) }
-        if id == "kling-video/o3/video-reference" { return ("mode", ["std", "pro"]) }
+        if id == "kling-video/o3/video-reference" || id.hasPrefix("kling-video/omni") { return ("mode", ["std", "pro"]) }
         if id.hasPrefix("kling-video/o3") { return ("mode", ["std", "pro", "4k"]) }
         // Magi 2 只在控制台示例里见过 1080p；720p 不认的话估价时会报出来。
         if id.hasPrefix("sand/magi-2") { return ("resolution", ["720p", "1080p"]) }
@@ -130,6 +138,17 @@ struct HFModel: Identifiable, Equatable {
                 aspects: six, extra: ["resolution": "720p"]),
         HFModel(id: "sand/magi-2/reference-to-video", title: "Magi 2 参考", note: "参考字段未经文档核对",
                 capability: .reference, minSeconds: 2, aspects: three, extra: ["resolution": "1080p", "generate_audio": false]),
+
+        // 视频改风格（文档：Kling O3 / Omni video-edit、Seedance 2.5 video-edit）
+        HFModel(id: "kling-video/o3/video-edit", title: "Kling O3 视频编辑", note: "视频 3–15 秒，可加 4 张参考图",
+                capability: .videoEdit, videosField: nil, maxImages: 4, maxVideos: 0,
+                sourceField: "video_urls", sourceArray: true, minInput: 3, maxInput: 15, extra: ["mode": "pro"]),
+        HFModel(id: "kling-video/omni/video-edit", title: "Kling Omni 视频编辑", note: "视频 3–10 秒，可加 4 张参考图",
+                capability: .videoEdit, videosField: nil, maxImages: 4, maxVideos: 0,
+                sourceField: "video_urls", sourceArray: true, minInput: 3, maxInput: 10, extra: ["mode": "pro"]),
+        HFModel(id: "bytedance/seedance-2.5/video-edit", title: "Seedance 2.5 视频编辑", note: "视频最长 30 秒，可加 30 张参考图",
+                capability: .videoEdit, videosField: nil, maxImages: 30, maxVideos: 0,
+                sourceField: "video_url", minInput: 4, maxInput: 30, extra: ["resolution": "1080p", "generate_audio": false]),
 
         // 文字生成
         HFModel(id: "bytedance/seedance-2.5/text-to-video", title: "Seedance 2.5", note: "最长 30 秒",

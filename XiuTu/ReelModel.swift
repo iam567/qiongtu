@@ -18,6 +18,8 @@ enum ReelKind: String, CaseIterable, Identifiable, Hashable {
     case text
     /// 视频翻拍：照着一段视频的运镜、节奏和动作，用照片里的人和地方重拍。
     case videoRemake
+    /// 大师重拍：手机拍的视频（或照片），让大导演用电影机重拍；人、动作、场景不变。
+    case masterShot
 
     var id: String { rawValue }
 
@@ -29,13 +31,13 @@ enum ReelKind: String, CaseIterable, Identifiable, Hashable {
         var kinds: [ReelKind] { ReelKind.allCases.filter { $0.group == self } }
     }
 
-    var group: Group { self == .videoRemake ? .video : .image }
+    var group: Group { self == .videoRemake || self == .masterShot ? .video : .image }
 
     /// 一次只出一条（不分段、不拼接）。
     var single: Bool { self == .reference || self == .text || self == .videoRemake }
 
     /// 用到参考视频。
-    var usesVideos: Bool { self == .reference || self == .videoRemake }
+    var usesVideos: Bool { self == .reference || self == .videoRemake || self == .masterShot }
 
     var title: String {
         switch self {
@@ -45,6 +47,7 @@ enum ReelKind: String, CaseIterable, Identifiable, Hashable {
         case .reference: return "参考生成"
         case .text: return "文字生成"
         case .videoRemake: return "视频翻拍"
+        case .masterShot: return "名师镜头"
         }
     }
 
@@ -52,6 +55,7 @@ enum ReelKind: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .reference, .videoRemake: return .reference
         case .text: return .text
+        case .masterShot: return .videoEdit
         default: return .frames
         }
     }
@@ -67,6 +71,7 @@ enum ReelKind: String, CaseIterable, Identifiable, Hashable {
         case .reference: return "photo.stack"
         case .text: return "text.bubble"
         case .videoRemake: return "video.badge.waveform"
+        case .masterShot: return "film"
         }
     }
 
@@ -78,6 +83,7 @@ enum ReelKind: String, CaseIterable, Identifiable, Hashable {
         case .reference: return "参考图片和视频，写一句生成"
         case .text: return "写一句话生成视频"
         case .videoRemake: return "照着一段视频的运镜和动作重拍"
+        case .masterShot: return "视频或照片，让名导演用电影机重拍"
         }
     }
 
@@ -85,7 +91,7 @@ enum ReelKind: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .montage: return 1
         case .transition, .beforeAfter: return 2
-        case .reference, .text, .videoRemake: return 0
+        case .reference, .text, .videoRemake, .masterShot: return 0
         }
     }
 
@@ -220,6 +226,9 @@ final class ReelModel {
     var videos: [Photo] = []
     /// 参考生成、文字生成：想要什么样的视频。
     var text = ""
+    /// 大师重拍：哪位导演、什么电影机。
+    var director: ShotDirector = .wongKarWai
+    var camera: CinemaCamera = .auto
     var selected: UUID?
     var motion: ReelMotion = .auto
     var seconds = 5
@@ -285,6 +294,8 @@ final class ReelModel {
         var output: String?
         var spent: Double
         var saved: Date
+        var director: String?
+        var camera: String?
     }
 
     nonisolated static func hasDraft(_ kind: ReelKind) -> Bool {
@@ -303,7 +314,7 @@ final class ReelModel {
     /// 草稿要存的东西变了没有（页面看着它，一变就存）。
     var draftSignature: String {
         let segs = segments.map { "\($0.status)\($0.clip?.lastPathComponent ?? "")\($0.excluded)\($0.statusURL ?? "")\($0.motion.rawValue)" }.joined(separator: ",")
-        return "\(photos.map(\.url.lastPathComponent))|\(videos.map(\.url.lastPathComponent))|\(text)|\(motion.rawValue)|\(aspect.rawValue)|\(seconds)|\(segs)|\(output?.lastPathComponent ?? "")"
+        return "\(photos.map(\.url.lastPathComponent))|\(videos.map(\.url.lastPathComponent))|\(text)|\(motion.rawValue)|\(aspect.rawValue)|\(seconds)|\(segs)|\(output?.lastPathComponent ?? "")|\(director.rawValue)|\(camera.rawValue)"
     }
 
     /// 进页面时已经决定了接着编辑还是重新开始（之前不存，免得把旧草稿冲掉）。
@@ -334,7 +345,8 @@ final class ReelModel {
         }
         let d = Draft(photos: photos.map(\.url.lastPathComponent), videos: videos.map(\.url.lastPathComponent), text: text,
                       motion: motion.rawValue, aspect: aspect.rawValue, seconds: seconds, segments: segs,
-                      output: output?.lastPathComponent, spent: spent, saved: Date())
+                      output: output?.lastPathComponent, spent: spent, saved: Date(),
+                      director: director.rawValue, camera: camera.rawValue)
         guard let data = try? JSONEncoder().encode(d) else { return }
         try? data.write(to: folder.appendingPathComponent("draft.json"), options: .atomic)
     }
@@ -356,6 +368,8 @@ final class ReelModel {
         aspect = ReelAspect(rawValue: d.aspect) ?? .portrait
         seconds = d.seconds
         spent = d.spent
+        director = d.director.flatMap(ShotDirector.init(rawValue:)) ?? .wongKarWai
+        camera = d.camera.flatMap(CinemaCamera.init(rawValue:)) ?? .auto
         segments = d.segments.map { s in
             var seg = Segment(first: s.first, last: s.last, motion: ReelMotion(rawValue: s.motion) ?? .auto)
             seg.firstID = photos.indices.contains(s.first) ? photos[s.first].id : nil
@@ -432,7 +446,7 @@ final class ReelModel {
             }
             guard !Task.isCancelled else { return }
             self.running = false
-            if self.kind.single {
+            if self.isSingle {
                 self.output = self.segments.first?.clip
             } else {
                 await self.stitch()
@@ -441,13 +455,25 @@ final class ReelModel {
     }
 
     var hf: HFSettings { HFSettings.shared }
-    var hfModel: HFModel { hf.model(kind.capability) }
+    /// 这次用哪一类模型：大师重拍有视频就改视频，只有照片就一张张变成镜头。
+    var capability: HFCapability {
+        kind == .masterShot ? (videos.isEmpty ? .frames : .videoEdit) : kind.capability
+    }
+
+    /// 一次只出一条（不分段）。
+    var isSingle: Bool { kind == .masterShot ? !videos.isEmpty : kind.single }
+
+    var hfModel: HFModel { hf.model(capability) }
 
     /// 选的模型做不了这件事的原因。
     var unsupported: String? {
         let m = hfModel
         if kind.needsLastFrame, m.lastField == nil { return "\(m.title) 不支持尾帧，\(kind.title)要换一个模型。" }
         if kind == .videoRemake, m.videosField == nil || m.maxVideos == 0 { return "\(m.title) 不能用视频参考，视频翻拍要换一个模型。" }
+        if kind == .masterShot {
+            if !videos.isEmpty, photos.count > m.maxImages { return "\(m.title) 最多 \(m.maxImages) 张参考图。" }
+            return nil
+        }
         if kind.usesVideos {
             if m.needsVideo, videos.isEmpty { return "\(m.title) 要一段参考视频。" }
             if !videos.isEmpty, m.videosField == nil || m.maxVideos == 0 { return "\(m.title) 不能用视频参考。" }
@@ -463,6 +489,7 @@ final class ReelModel {
         case .reference: return (!photos.isEmpty || !videos.isEmpty) && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .text: return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .videoRemake: return !videos.isEmpty
+        case .masterShot: return !videos.isEmpty || !photos.isEmpty
         default: return photos.count >= kind.minPhotos
         }
     }
@@ -521,7 +548,9 @@ final class ReelModel {
 
     /// 参考视频：先拿一帧当缩略图。
     func addVideos(_ urls: [URL], keepSegments: Bool = false) {
-        for source in urls where videos.count < 10 {
+        // 大师重拍只改一段视频：新加的换掉原来的。
+        if kind == .masterShot, !urls.isEmpty { videos = [] }
+        for source in urls.prefix(kind == .masterShot ? 1 : 10) where videos.count < 10 {
             let url = source.path.hasPrefix(folder.path) ? source : (copyIn(source) ?? source)
             let clip = Photo(url: url)
             videos.append(clip)
@@ -572,7 +601,7 @@ final class ReelModel {
     private func photosChanged() {
         if selected == nil || !photos.contains(where: { $0.id == selected }) { selected = photos.first?.id }
         output = nil
-        if segments.isEmpty || kind.single {
+        if segments.isEmpty || isSingle {
             segments = []
         } else {
             // 照片变了：重新排段，两张照片没变的段留着不重做（不再花钱），其余的等着补。
@@ -646,6 +675,13 @@ final class ReelModel {
             }
         case .reference, .text, .videoRemake:
             return [Segment(first: 0, last: nil, motion: motion)]
+        case .masterShot:
+            if !videos.isEmpty { return [Segment(first: 0, last: nil, motion: .auto)] }
+            return photos.indices.map { i in
+                var seg = Segment(first: i, last: nil, motion: .auto)
+                seg.firstID = photos[i].id
+                return seg
+            }
         }
     }
 
@@ -656,6 +692,13 @@ final class ReelModel {
             return "Create one continuous, smooth cinematic shot that starts exactly on the first frame and ends exactly on the last frame. Camera movement: \(s.motion.english). The move from the first scene to the second must feel seamless, like a single real camera move — no hard cut, no fade. \(keep)"
         case .montage:
             return "Bring this photo to life as a short cinematic video clip. Camera movement: \(s.motion.english). Add subtle natural motion in the scene (hair, fabric, water, leaves, clouds, light). \(keep)"
+        case .masterShot:
+            if !videos.isEmpty {
+                var p = MasterShot.prompt(director, camera: camera, extra: text)
+                if !photos.isEmpty { p += "\nUse the reference images for the people's faces, outfits and the place." }
+                return p
+            }
+            return MasterShot.photoPrompt(director, camera: camera, extra: text)
         case .reference, .text, .videoRemake:
             var out = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if kind == .videoRemake {
@@ -674,7 +717,7 @@ final class ReelModel {
     }
 
     private func body(_ s: Segment, first: String?, last: String?, images: [String] = [], videos: [String] = [],
-                      seconds: Int? = nil, resolution: String? = nil) -> [String: Any] {
+                      source: String? = nil, seconds: Int? = nil, resolution: String? = nil) -> [String: Any] {
         let m = hfModel
         var b: [String: Any] = m.extra
         if let o = m.resolutionOptions, let r = resolution ?? hf.resolution(m) { b[o.field] = r }
@@ -684,6 +727,11 @@ final class ReelModel {
         if !images.isEmpty, let field = m.imagesField { b[field] = images }
         if !videos.isEmpty, let field = m.videosField { b[field] = videos }
         if let field = m.cameraField, let move = s.motion.cinemaStudio { b[field] = move }
+        if let field = m.sourceField {
+            // 改视频：长度、画幅都跟着原视频，不发时长。
+            if let source { b[field] = m.sourceArray ? [source] as Any : source as Any }
+            return b
+        }
         b["duration"] = min(max(seconds ?? self.seconds, m.minSeconds), m.maxSeconds)
         if m.aspects.contains(aspect.rawValue) { b["aspect_ratio"] = aspect.rawValue }
         return b
@@ -695,7 +743,7 @@ final class ReelModel {
         guard let client = hf.client, unsupported == nil else { estimate = nil; return }
         switch kind {
         case .text: break
-        case .reference, .videoRemake: guard !photos.isEmpty || !videos.isEmpty else { estimate = nil; return }
+        case .reference, .videoRemake, .masterShot: guard !photos.isEmpty || !videos.isEmpty else { estimate = nil; return }
         default: guard photos.count >= kind.minPhotos else { estimate = nil; return }
         }
         let parts = plan()
@@ -704,6 +752,9 @@ final class ReelModel {
         func probe(seconds: Int? = nil, resolution: String? = nil) -> [String: Any] {
             switch kind {
             case .text: return body(first, first: nil, last: nil, seconds: seconds, resolution: resolution)
+            case .masterShot where !videos.isEmpty:
+                return body(first, first: nil, last: nil, images: photos.isEmpty ? [] : [sample],
+                            source: "https://example.com/clip.mp4", resolution: resolution)
             case .reference, .videoRemake:
                 return body(first, first: nil, last: nil, images: photos.isEmpty ? [] : [sample],
                             videos: videos.isEmpty ? [] : ["https://example.com/clip.mp4"], seconds: seconds, resolution: resolution)
@@ -753,7 +804,7 @@ final class ReelModel {
         output = nil
         segments = plan()
         selectedSegment = nil
-        if kind.single { runSingle() } else { run(segments.indices.map { $0 }) }
+        if isSingle { runSingle() } else { run(segments.indices.map { $0 }) }
     }
 
     /// 重新生成某一段（其余的不动），可以换一种运镜，然后重新拼。
@@ -765,7 +816,7 @@ final class ReelModel {
         segments[i].clip = nil
         segments[i].error = nil
         output = nil
-        if kind.single { runSingle() } else { run([i]) }
+        if isSingle { runSingle() } else { run([i]) }
     }
 
     /// 剪辑：去掉这一段 / 用回这一段，马上重新拼。
@@ -893,12 +944,23 @@ final class ReelModel {
                     }
                     imageURLs.append(try await client.upload(jpeg))
                 }
+                var sourceURL: String?
+                var sourceFile: URL?
                 for url in clips {
-                    let mp4 = try await Self.mp4(url, into: self.folder)
+                    let mp4 = try await Self.mp4(url, into: self.folder, maxSeconds: Double(model.sourceField == nil ? 15 : model.maxInput))
+                    if model.sourceField != nil {
+                        // 改视频：太短的接口不收。
+                        let length = try await AVURLAsset(url: mp4).load(.duration).seconds
+                        if length < Double(model.minInput) - 0.05 {
+                            throw HFClient.Failure(text: "视频太短了：\(model.title) 至少要 \(model.minInput) 秒，这段只有 \(String(format: "%.1f", length)) 秒。")
+                        }
+                        sourceFile = mp4
+                    }
                     let data = try Data(contentsOf: mp4)
-                    videoURLs.append(try await client.upload(data, contentType: "video/mp4"))
+                    let uploaded = try await client.upload(data, contentType: "video/mp4")
+                    if model.sourceField != nil { sourceURL = uploaded } else { videoURLs.append(uploaded) }
                 }
-                let body = self.body(seg, first: nil, last: nil, images: imageURLs, videos: videoURLs)
+                let body = self.body(seg, first: nil, last: nil, images: Array(imageURLs.prefix(model.maxImages)), videos: videoURLs, source: sourceURL)
                 let cost = await client.estimate(model.id, body)
                 let status = try await client.submit(model.id, body)
                 self.update(id) {
@@ -912,6 +974,8 @@ final class ReelModel {
                 let (tmp, _) = try await URLSession.shared.download(from: video)
                 try? FileManager.default.removeItem(at: dest)
                 try FileManager.default.moveItem(at: tmp, to: dest)
+                // 原视频的声音接回来（生成的视频没有声音时）。
+                if let sourceFile { await Self.keepAudio(from: sourceFile, into: dest) }
                 self.finished(id, clip: dest, cost: cost)
                 self.output = dest
                 self.selectedSegment = nil
@@ -931,15 +995,44 @@ final class ReelModel {
                                                          options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.92])
     }
 
-    /// 参考视频转成接口收的 MP4：最长 15 秒、最大 1080p。
-    nonisolated static func mp4(_ url: URL, into folder: URL) async throws -> URL {
+    /// 原视频有声音、生成的没有：把原来的声音配上去（按生成的长度截）。
+    nonisolated static func keepAudio(from source: URL, into video: URL) async {
+        let src = AVURLAsset(url: source), out = AVURLAsset(url: video)
+        guard let audio = try? await src.loadTracks(withMediaType: .audio).first,
+              (try? await out.loadTracks(withMediaType: .audio))?.isEmpty ?? true,
+              let picture = try? await out.loadTracks(withMediaType: .video).first,
+              let length = try? await out.load(.duration) else { return }
+        let composition = AVMutableComposition()
+        guard let v = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
+              let a = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { return }
+        let sourceLength = (try? await src.load(.duration)) ?? length
+        do {
+            try v.insertTimeRange(CMTimeRange(start: .zero, duration: length), of: picture, at: .zero)
+            try a.insertTimeRange(CMTimeRange(start: .zero, duration: CMTimeMinimum(length, sourceLength)), of: audio, at: .zero)
+            v.preferredTransform = (try? await picture.load(.preferredTransform)) ?? .identity
+        } catch { return }
+        guard let export = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough) else { return }
+        let temp = video.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".mp4")
+        if #available(iOS 18, macCatalyst 18, *) {
+            guard (try? await export.export(to: temp, as: .mp4)) != nil else { return }
+        } else {
+            export.outputURL = temp
+            export.outputFileType = .mp4
+            await export.export()
+            guard export.error == nil else { return }
+        }
+        _ = try? FileManager.default.replaceItemAt(video, withItemAt: temp)
+    }
+
+    /// 视频转成接口收的 MP4：最长 maxSeconds 秒、最大 1080p。
+    nonisolated static func mp4(_ url: URL, into folder: URL, maxSeconds: Double = 15) async throws -> URL {
         let asset = AVURLAsset(url: url)
         let duration = try await asset.load(.duration)
         let dest = folder.appendingPathComponent(UUID().uuidString + ".mp4")
         guard let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPreset1920x1080) else {
             throw HFClient.Failure(text: "这段参考视频转不了格式。")
         }
-        export.timeRange = CMTimeRange(start: .zero, duration: CMTimeMinimum(duration, CMTime(seconds: 15, preferredTimescale: 600)))
+        export.timeRange = CMTimeRange(start: .zero, duration: CMTimeMinimum(duration, CMTime(seconds: maxSeconds, preferredTimescale: 600)))
         if #available(iOS 18, macCatalyst 18, *) {
             try await export.export(to: dest, as: .mp4)
         } else {

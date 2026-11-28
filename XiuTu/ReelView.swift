@@ -149,7 +149,7 @@ struct ReelView: View {
             let env = ProcessInfo.processInfo.environment
             if let t = env["XIUTU_REEL_TEXT"] { model.text = t }
             if let v = env["XIUTU_REEL_VIDEO"] { model.addVideos([URL(fileURLWithPath: v)]) }
-            if env["XIUTU_AUTORUN"] != nil, kind == .text {
+            if env["XIUTU_AUTORUN"] != nil, kind == .text || (kind == .masterShot && env["XIUTU_REEL_VIDEO"] != nil) {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { model.start() }
             }
         }
@@ -168,7 +168,7 @@ struct ReelView: View {
     }
 
     private var estimateKey: String {
-        "\(model.photos.count)|\(model.videos.count)|\(model.seconds)|\(model.aspect.rawValue)|\(hf.modelID(kind.capability))|\(hf.resolution(model.hfModel) ?? "")|\(hf.isConfigured)|\(hf.apiKey.count)"
+        "\(model.photos.count)|\(model.videos.count)|\(model.seconds)|\(model.aspect.rawValue)|\(hf.modelID(model.capability))|\(hf.resolution(model.hfModel) ?? "")|\(hf.isConfigured)|\(hf.apiKey.count)"
     }
 
     private var topBar: some View {
@@ -267,8 +267,9 @@ struct ReelView: View {
             }
             if kind != .text { photos }
             if kind.usesVideos { videos }
-            if kind.single {
-                TextField(kind == .videoRemake ? "想怎么改（可以不写）" : "想要什么样的视频", text: $model.text, axis: .vertical)
+            if kind == .masterShot { masterPicker }
+            if model.isSingle || kind == .masterShot {
+                TextField(kind == .videoRemake || kind == .masterShot ? "补充要求（可以不写）" : "想要什么样的视频", text: $model.text, axis: .vertical)
                     .lineLimit(2...5)
                     .focused($typing)
                     .font(.system(size: 14))
@@ -276,11 +277,11 @@ struct ReelView: View {
                     .background(Theme.chip, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .disabled(model.running)
             }
-            if !model.segments.isEmpty, !kind.single {
+            if !model.segments.isEmpty, !model.isSingle {
                 segments
                 segmentTools
             }
-            if kind != .beforeAfter {
+            if kind != .beforeAfter, kind != .masterShot {
                 HScroll {
                     HRow(spacing: 8) {
                         ForEach(ReelMotion.allCases) { m in
@@ -290,18 +291,21 @@ struct ReelView: View {
                 }
                 .disabled(model.running)
             }
-            HScroll {
-                HRow(spacing: 8) {
-                    ForEach(ReelAspect.allCases) { a in
-                        Chip(title: a.title, selected: model.aspect == a) { model.aspect = a }
-                    }
-                    ForEach(model.secondChoices, id: \.self) { s in
-                        Chip(title: [kind.single ? "\(s) 秒" : "每段 \(s) 秒", ReelModel.money(model.secondEstimates[s])].compactMap { $0 }.joined(separator: " · "),
-                             selected: model.seconds == s) { model.seconds = s }
+            // 改视频时长度、画幅跟着原视频，不用选。
+            if model.capability != .videoEdit {
+                HScroll {
+                    HRow(spacing: 8) {
+                        ForEach(ReelAspect.allCases) { a in
+                            Chip(title: a.title, selected: model.aspect == a) { model.aspect = a }
+                        }
+                        ForEach(model.secondChoices, id: \.self) { s in
+                            Chip(title: [model.isSingle ? "\(s) 秒" : "每段 \(s) 秒", ReelModel.money(model.secondEstimates[s])].compactMap { $0 }.joined(separator: " · "),
+                                 selected: model.seconds == s) { model.seconds = s }
+                        }
                     }
                 }
+                .disabled(model.running)
             }
-            .disabled(model.running)
             if let options = model.hfModel.resolutionOptions {
                 HScroll {
                     HRow(spacing: 8) {
@@ -321,7 +325,7 @@ struct ReelView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .onAppear { clampSeconds() }
-        .onChange(of: hf.modelID(kind.capability)) { clampSeconds() }
+        .onChange(of: hf.modelID(model.capability)) { clampSeconds() }
     }
 
     private func clampSeconds() {
@@ -332,9 +336,9 @@ struct ReelView: View {
     private var modelRow: some View {
         HStack(spacing: 8) {
             Menu {
-                ForEach(kind.capability.models.filter { (!kind.needsLastFrame || $0.lastField != nil) && (kind != .videoRemake || ($0.videosField != nil && $0.maxVideos > 0)) }) { m in
-                    Button { hf.setModel(m.id, for: kind.capability) } label: {
-                        if hf.modelID(kind.capability) == m.id { Label(m.title, systemImage: "checkmark") } else { Text(m.title) }
+                ForEach(model.capability.models.filter { (!kind.needsLastFrame || $0.lastField != nil) && (kind != .videoRemake || ($0.videosField != nil && $0.maxVideos > 0)) }) { m in
+                    Button { hf.setModel(m.id, for: model.capability) } label: {
+                        if hf.modelID(model.capability) == m.id { Label(m.title, systemImage: "checkmark") } else { Text(m.title) }
                     }
                 }
                 Divider()
@@ -420,6 +424,27 @@ struct ReelView: View {
         }
     }
 
+    /// 名师镜头：选导演、选电影机。
+    private var masterPicker: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HScroll {
+                HRow(spacing: 8) {
+                    ForEach(ShotDirector.allCases) { d in
+                        Chip(title: d.title, selected: model.director == d) { model.director = d }
+                    }
+                }
+            }
+            HScroll {
+                HRow(spacing: 8) {
+                    ForEach(CinemaCamera.allCases) { c in
+                        Chip(title: c.title, symbol: c == .auto ? "camera" : nil, selected: model.camera == c) { model.camera = c }
+                    }
+                }
+            }
+        }
+        .disabled(model.running)
+    }
+
     private var videos: some View {
         HScroll {
             HRow(alignment: .top, spacing: 10) {
@@ -447,6 +472,7 @@ struct ReelView: View {
 
     private func photoTitle(_ index: Int) -> String {
         if kind == .beforeAfter { return index == 0 ? "原图" : "修好的" }
+        if kind == .masterShot { return model.videos.isEmpty ? "\(index + 1)" : "参考 \(index + 1)" }
         if kind.usesVideos { return "参考 \(index + 1)" }
         return "\(index + 1)"
     }
@@ -510,7 +536,7 @@ struct ReelView: View {
     /// 选中一段时的剪辑按钮。
     @ViewBuilder
     private var segmentTools: some View {
-        if !kind.single, !model.running, !model.stitching, let index = model.segments.firstIndex(where: { $0.id == model.selectedSegment }) {
+        if !model.isSingle, !model.running, !model.stitching, let index = model.segments.firstIndex(where: { $0.id == model.selectedSegment }) {
             let seg = model.segments[index]
             HStack(spacing: 8) {
                 if seg.status == .done {
@@ -604,7 +630,7 @@ struct ReelView: View {
                     }
                     .buttonStyle(.plain)
                 }
-                if !kind.single, let seg = model.currentSegment, seg.status == .done || seg.status == .failed {
+                if !model.isSingle, let seg = model.currentSegment, seg.status == .done || seg.status == .failed {
                     Button { model.redo(seg.id) } label: {
                         Text("重新生成这一段")
                             .font(.system(size: 14, weight: .semibold))
@@ -615,7 +641,7 @@ struct ReelView: View {
                     }
                     .buttonStyle(.plain)
                 }
-                if !kind.single, model.missing > 0, model.doneCount > 0 {
+                if !model.isSingle, model.missing > 0, model.doneCount > 0 {
                     Button { model.generateMissing() } label: {
                         Text("生成缺的 \(model.missing) 段")
                             .font(.system(size: 15, weight: .bold))
@@ -628,7 +654,7 @@ struct ReelView: View {
                     .disabled(!model.ready)
                 }
                 Button { model.start() } label: {
-                    Text(kind.single ? (model.output == nil ? "生成视频" : "再生成一条")
+                    Text(model.isSingle ? (model.output == nil ? "生成视频" : "再生成一条")
                          : (model.segments.isEmpty ? "生成视频（\(count) 段）" : "全部重新生成"))
                         .font(.system(size: 15, weight: .bold))
                         .foregroundStyle(.black)
