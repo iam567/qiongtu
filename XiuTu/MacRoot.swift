@@ -31,7 +31,7 @@ final class MacSession {
     /// 菜单栏里点了漫画人生 / 满意脸型。
     var page: Page?
 
-    enum Page: Equatable { case manga, faces, batch(UUID?), outfits }
+    enum Page: Equatable { case manga, faces, batch(UUID?), outfits, reel(ReelKind) }
 
     private init() {}
 }
@@ -50,11 +50,12 @@ struct MacRootView: View {
         case faces
         case batch(UUID?, id: UUID)
         case outfits(id: UUID)
+        case reel(ReelKind, id: UUID)
         case draft
 
         var isEditing: Bool {
             switch self {
-            case .editor, .stitch, .raw, .cover, .studio, .manga, .batch, .outfits, .draft: return true
+            case .editor, .stitch, .raw, .cover, .studio, .manga, .batch, .outfits, .reel, .draft: return true
             default: return false
             }
         }
@@ -194,6 +195,8 @@ struct MacRootView: View {
             BatchStyleView(styleID: style, onClose: close).id(id)
         case .outfits(let id):
             BatchStyleView(outfits: true, onClose: close).id(id)
+        case .reel(let kind, let id):
+            ReelView(kind: kind, onClose: close).id(id)
         case .draft:
             EditorView(assetID: "", restoreDraft: true, initialTool: nil) { close() }
         }
@@ -210,6 +213,7 @@ struct MacRootView: View {
         case .faces: screen = .faces
         case .batch(let style): screen = .batch(style, id: UUID())
         case .outfits: screen = .outfits(id: UUID())
+        case .reel(let kind): screen = .reel(kind, id: UUID())
         }
     }
 
@@ -315,6 +319,8 @@ struct MacRootView: View {
             case "faces": screen = .faces
             case "outfits": screen = .outfits(id: UUID())
             case "batch": screen = .batch(nil, id: UUID())
+            case let s? where s.hasPrefix("reel:"):
+                if let kind = ReelKind(rawValue: String(s.dropFirst(5))) { screen = .reel(kind, id: UUID()) }
             default: break
             }
         }
@@ -324,7 +330,7 @@ struct MacRootView: View {
             switch screen {
             case .cover: purpose = .cover
             case .studio: purpose = .studio
-            case .manga, .faces, .batch, .outfits:
+            case .manga, .faces, .batch, .outfits, .reel:
                 session.dropped = files
                 return
             default: break
@@ -459,6 +465,12 @@ struct MacStartView: View {
             sideButton("漫画人生", symbol: "book.pages") { onPage(.manga) }
             sideButton("统一风格", symbol: "square.stack.3d.down.right") { onPage(.batch(nil)) }
             sideButton("批量换衣服", symbol: "hanger") { onPage(.outfits) }
+            Rectangle().fill(MacTheme.line).frame(height: 1).padding(.vertical, 8)
+            Text("AI Reels").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.dim)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 10).padding(.bottom, 2)
+            ForEach(ReelKind.allCases) { kind in
+                sideButton(kind.title, symbol: kind.symbol) { onPage(.reel(kind)) }
+            }
             Rectangle().fill(MacTheme.line).frame(height: 1).padding(.vertical, 8)
             sideButton(history.hasPassword ? "历史图库（已加密）" : "历史图库", symbol: "photo.stack", action: onHistory)
             sideButton("满意脸型", symbol: "star") { onPage(.faces) }
@@ -604,6 +616,11 @@ struct MacCommands: Commands {
             Button("摄影棚…") { MacSession.shared.importing = .studio }
             Button("漫画人生") { MacSession.shared.page = .manga }
             Button("统一风格") { MacSession.shared.page = .batch(nil) }
+            Menu("AI Reels") {
+                ForEach(ReelKind.allCases) { kind in
+                    Button(kind.title) { MacSession.shared.page = .reel(kind) }
+                }
+            }
             Button("批量换衣服") { MacSession.shared.page = .outfits }
             Button("满意脸型") { MacSession.shared.page = .faces }
         }

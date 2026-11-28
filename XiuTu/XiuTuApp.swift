@@ -30,6 +30,7 @@ enum Route: Hashable {
     case manga
     case batch(UUID?)
     case outfits
+    case reel(ReelKind)
     case rawPicker
     case editorFile(URL)
     case history
@@ -53,6 +54,7 @@ struct RootView: View {
                      startManga: { path.append(.manga) },
                      startBatch: { path.append(.batch(nil)) },
                      startOutfits: { path.append(.outfits) },
+                     startReel: { path.append(.reel($0)) },
                      startRaw: { path.append(.rawPicker) },
                      startHistory: { path.append(.history) },
                      startFavorite: { path.append(.favoriteFace) },
@@ -92,6 +94,8 @@ struct RootView: View {
                         BatchStyleView(styleID: style) { if !path.isEmpty { path.removeLast() } }
                     case .outfits:
                         BatchStyleView(outfits: true) { if !path.isEmpty { path.removeLast() } }
+                    case .reel(let kind):
+                        ReelView(kind: kind) { if !path.isEmpty { path.removeLast() } }
                     case .rawPicker:
                         RawPickerView(onEdit: { url in path.append(.editorFile(url)) }, onClose: { path.removeAll() })
                     case .editorFile(let url):
@@ -163,6 +167,7 @@ struct HomeView: View {
     var startManga: () -> Void = {}
     var startBatch: () -> Void = {}
     var startOutfits: () -> Void = {}
+    var startReel: (ReelKind) -> Void = { _ in }
     var startRaw: () -> Void = {}
     var startHistory: () -> Void = {}
     var startFavorite: () -> Void = {}
@@ -244,6 +249,14 @@ struct HomeView: View {
                     featureButton(symbol: "book.pages.fill", title: "漫画人生", subtitle: "把生活照片画成漫画 · 15 种画风", action: startManga)
                     featureButton(symbol: "square.stack.3d.down.right.fill", title: "统一风格", subtitle: "一批照片调成同一种色彩", action: startBatch)
                     featureButton(symbol: "hanger", title: "批量换衣服", subtitle: "一组照片换上同一身衣服", action: startOutfits)
+                    Text("AI Reels")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(Theme.dim)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 8)
+                    ForEach(ReelKind.allCases) { kind in
+                        featureButton(symbol: kind.symbol, title: kind.title, subtitle: kind.subtitle) { startReel(kind) }
+                    }
                     featureButton(symbol: history.hasPassword ? "lock.fill" : "photo.stack", title: "历史图库",
                                   subtitle: "\(history.items.count) 张", action: startHistory)
                     featureButton(symbol: "star.fill", title: "满意脸型",

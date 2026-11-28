@@ -1,0 +1,580 @@
+import AVKit
+import SwiftUI
+
+/// AI Reels 的一页：照片转场 / 运镜混剪 / 修图前后。
+struct ReelView: View {
+    let kind: ReelKind
+    var onClose: () -> Void
+
+    @State private var model: ReelModel
+    @State private var picking = false
+    @State private var pickingFiles = false
+    @State private var pickingFolder = false
+    @State private var showSettings = false
+    @State private var toast: String?
+    private let hf = HFSettings.shared
+
+    init(kind: ReelKind, onClose: @escaping () -> Void) {
+        self.kind = kind
+        self.onClose = onClose
+        _model = State(initialValue: ReelModel(kind: kind))
+    }
+
+    var body: some View {
+        ZStack {
+            (Platform.isMac ? MacTheme.canvas : Theme.bg).ignoresSafeArea()
+            if Platform.isMac {
+                MacWorkbench(title: "AI Reels · \(kind.title)", onClose: onClose) {
+                    if model.output != nil {
+                        Button { pickingFolder = true } label: { Text("导出视频").macProminent() }
+                            .buttonStyle(.plain)
+                    }
+                } canvas: {
+                    preview
+                } header: {
+                    EmptyView()
+                } panel: {
+                    panel
+                } footer: {
+                    EmptyView()
+                }
+            } else {
+                VStack(spacing: 0) {
+                    topBar.frame(height: 52)
+                    preview.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    ScrollView { panel }
+                        .frame(maxHeight: 360)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .background(Theme.panel)
+                }
+            }
+            if let toast {
+                VStack {
+                    Spacer()
+                    Text(toast)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 11)
+                        .background(Color(white: 0.2).opacity(0.95), in: Capsule())
+                        .padding(.bottom, Platform.isMac ? 48 : 300)
+                }
+                .allowsHitTesting(false)
+            }
+        }
+        .toolbar(.hidden, for: .navigationBar)
+        .navigationBarBackButtonHidden(true)
+        .onDisappear { model.stop() }
+        .sheet(isPresented: $showSettings) { NavigationStack { HiggsfieldSettingsView() }.preferredColorScheme(.dark) }
+        .background {
+            Color.clear.imageSource(isPresented: $picking, limit: kind.maxPhotos) { loaders in
+                if Platform.isMac { return }
+                model.add(loaders: loaders)
+            }
+            .disabled(Platform.isMac)
+            Color.clear.fileImporter(isPresented: $pickingFolder, allowedContentTypes: [.folder]) { result in
+                guard case .success(let folder) = result else { return }
+                show(model.export(to: folder) ? "已导出" : "导出失败")
+            }
+            if Platform.isMac {
+                Color.clear.fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.image], allowsMultipleSelection: true) { result in
+                    if case .success(let urls) = result { model.add(urls: urls) }
+                }
+            }
+        }
+        .onDrop(of: [.fileURL, .image], isTargeted: nil) { providers in
+            guard Platform.isMac, !model.running else { return false }
+            Task { model.add(urls: await MacRootView.urls(from: providers)) }
+            return true
+        }
+        .onChange(of: MacSession.shared.dropped, initial: true) {
+            let files = MacSession.shared.dropped
+            guard !files.isEmpty else { return }
+            MacSession.shared.dropped = []
+            model.add(urls: files)
+            #if DEBUG
+            if let m = ProcessInfo.processInfo.environment["XIUTU_REEL_MOTION"].flatMap(ReelMotion.init(rawValue:)) { model.motion = m }
+            if ProcessInfo.processInfo.environment["XIUTU_AUTORUN"] != nil {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { model.start() }
+            }
+            #endif
+        }
+        .task(id: estimateKey) {
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            await model.refreshEstimate()
+        }
+    }
+
+    private var estimateKey: String {
+        "\(model.photos.count)|\(model.seconds)|\(model.aspect.rawValue)|\(hf.modelID)|\(hf.isConfigured)"
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 4) {
+            Button(action: onClose) {
+                Image(systemName: "chevron.left").font(.system(size: 18, weight: .semibold)).frame(width: 44, height: 44)
+            }
+            Spacer()
+            Text(kind.title).font(.system(size: 16, weight: .bold))
+            Spacer()
+            Button {
+                Task { show(await model.saveToPhotos() ? "已保存到相册" : "保存失败，请检查相册权限") }
+            } label: {
+                Text("保存")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(Color.white, in: Capsule())
+            }
+            .opacity(model.output != nil ? 1 : 0)
+            .disabled(model.output == nil)
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 8)
+    }
+
+    // MARK: 预览
+
+    @ViewBuilder
+    private var preview: some View {
+        if let url = model.output ?? model.currentSegment?.clip {
+            LoopingPlayer(url: url)
+                .aspectRatio(model.aspect.size, contentMode: .fit)
+                .padding(16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .id(url)
+        } else if let image = model.currentPhoto?.preview {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+                .padding(16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            Button { pickPhotos() } label: {
+                VStack(spacing: 14) {
+                    Image(systemName: "photo.on.rectangle.angled").font(.system(size: 50, weight: .light))
+                    Text("添加照片").font(.system(size: 15, weight: .semibold))
+                }
+                .foregroundStyle(Theme.dim)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    // MARK: 选项
+
+    private var panel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let error = model.error {
+                Text(error)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color(red: 1, green: 0.45, blue: 0.4))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            photos
+            if !model.segments.isEmpty { segments }
+            if kind != .beforeAfter {
+                HScroll {
+                    HRow(spacing: 8) {
+                        ForEach(ReelMotion.allCases) { m in
+                            Chip(title: m.title, symbol: m.symbol, selected: model.motion == m) { model.motion = m }
+                        }
+                    }
+                }
+                .disabled(model.running)
+            }
+            HScroll {
+                HRow(spacing: 8) {
+                    ForEach(ReelAspect.allCases) { a in
+                        Chip(title: a.title, selected: model.aspect == a) { model.aspect = a }
+                    }
+                    ForEach(model.secondChoices, id: \.self) { s in
+                        Chip(title: "每段 \(s) 秒", selected: model.seconds == s) { model.seconds = s }
+                    }
+                }
+            }
+            .disabled(model.running)
+            modelRow
+            actions
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .onAppear { clampSeconds() }
+        .onChange(of: hf.modelID) { clampSeconds() }
+    }
+
+    private func clampSeconds() {
+        let choices = model.secondChoices
+        if !choices.contains(model.seconds) { model.seconds = choices.contains(5) ? 5 : (choices.first ?? 5) }
+    }
+
+    private var modelRow: some View {
+        HStack(spacing: 8) {
+            Menu {
+                ForEach(HFModel.builtin) { m in
+                    Button { hf.setModel(m.id) } label: {
+                        if hf.modelID == m.id { Label(m.title, systemImage: "checkmark") } else { Text(m.title) }
+                    }
+                }
+                Divider()
+                Button("Higgsfield 设置…") { showSettings = true }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "film").font(.system(size: 12))
+                    Text(hf.model.title).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12)
+                .frame(height: 32)
+                .background(Theme.chip, in: Capsule())
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .disabled(model.running)
+            Spacer(minLength: 0)
+            if let estimate = model.estimate, model.segments.isEmpty || model.output == nil {
+                Text("约 $\(String(format: "%.2f", estimate))")
+                    .font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.dim)
+            }
+            if model.spent > 0 {
+                Text("已花 $\(String(format: "%.2f", model.spent))")
+                    .font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.accent)
+            }
+        }
+    }
+
+    private var photos: some View {
+        HScroll {
+            HRow(alignment: .top, spacing: 10) {
+                if model.photos.count < kind.maxPhotos {
+                    tile(title: "添加照片", selected: false) {
+                        ZStack {
+                            Theme.accent
+                            if model.loading {
+                                ProgressView().tint(.black)
+                            } else {
+                                Image(systemName: "plus").font(.system(size: 20, weight: .semibold)).foregroundStyle(.black)
+                            }
+                        }
+                    } action: { pickPhotos() }
+                    .disabled(model.running)
+                }
+                ForEach(Array(model.photos.enumerated()), id: \.element.id) { index, photo in
+                    tile(title: photoTitle(index), selected: model.selected == photo.id && model.output == nil && model.selectedSegment == nil) {
+                        if let image = photo.preview { Image(uiImage: image).resizable().scaledToFill() } else { Theme.chip }
+                    } action: {
+                        model.selected = photo.id
+                        model.selectedSegment = nil
+                    }
+                    .contextMenu {
+                        if index > 0 { Button("往前挪") { model.move(photo.id, by: -1) } }
+                        if index < model.photos.count - 1 { Button("往后挪") { model.move(photo.id, by: 1) } }
+                        Button("移除", role: .destructive) { model.remove(photo.id) }
+                    }
+                    .disabled(model.running)
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    private func photoTitle(_ index: Int) -> String {
+        if kind == .beforeAfter { return index == 0 ? "原图" : "修好的" }
+        return "\(index + 1)"
+    }
+
+    private var segments: some View {
+        HScroll {
+            HRow(alignment: .top, spacing: 10) {
+                if model.output != nil {
+                    tile(title: "整条", selected: model.selectedSegment == nil) {
+                        ZStack {
+                            Theme.chip
+                            Image(systemName: "play.rectangle.fill").font(.system(size: 22)).foregroundStyle(Theme.accent)
+                        }
+                    } action: { model.selectedSegment = nil }
+                }
+                ForEach(Array(model.segments.enumerated()), id: \.element.id) { index, seg in
+                    tile(title: "第 \(index + 1) 段 · \(seg.motion.title)", selected: model.selectedSegment == seg.id) {
+                        ZStack {
+                            if let image = model.photos.indices.contains(seg.first) ? model.photos[seg.first].preview : nil {
+                                Image(uiImage: image).resizable().scaledToFill()
+                            } else {
+                                Theme.chip
+                            }
+                            Color.black.opacity(seg.status == .done ? 0 : 0.45)
+                            status(seg)
+                        }
+                    } action: { model.selectedSegment = seg.id }
+                    .contextMenu {
+                        if seg.status == .done || seg.status == .failed {
+                            Button("重新生成这一段") { model.redo(seg.id) }
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    @ViewBuilder
+    private func status(_ seg: ReelModel.Segment) -> some View {
+        switch seg.status {
+        case .pending: EmptyView()
+        case .uploading, .queued, .running:
+            VStack(spacing: 4) {
+                ProgressView().tint(.white)
+                Text(seg.status == .uploading ? "上传" : (seg.status == .queued ? "排队" : "生成中"))
+                    .font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
+            }
+        case .done: EmptyView()
+        case .failed:
+            Image(systemName: "exclamationmark.circle.fill").font(.system(size: 22)).foregroundStyle(Color(red: 1, green: 0.45, blue: 0.4))
+        }
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        if !hf.isConfigured {
+            Button { showSettings = true } label: {
+                Text("填写 Higgsfield 的 Key")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(.black)
+                    .frame(maxWidth: .infinity, minHeight: 42)
+                    .background(Theme.accent, in: Theme.buttonShape)
+            }
+            .buttonStyle(.plain)
+        } else if model.running || model.stitching {
+            HStack(spacing: 12) {
+                ProgressView().tint(.white)
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    let seconds = max(0, Int(context.date.timeIntervalSince(model.started)))
+                    Text(model.stitching ? "正在拼接…" : "已完成 \(model.doneCount) / \(model.segments.count) 段 · \(seconds / 60):\(String(format: "%02d", seconds % 60))")
+                        .font(.system(size: 14))
+                        .monospacedDigit()
+                }
+                Spacer()
+                if model.running {
+                    Button { model.stop() } label: {
+                        Text("停止")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 22)
+                            .frame(height: 38)
+                            .background(Color(red: 0.85, green: 0.28, blue: 0.25), in: Theme.buttonShape)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        } else {
+            let count = model.plan().count
+            HStack(spacing: 10) {
+                if !model.segments.isEmpty, model.output == nil, model.segments.allSatisfy({ $0.clip != nil }) {
+                    Button { Task { await model.stitch() } } label: {
+                        Text("拼成整条")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity, minHeight: 42)
+                            .background(Theme.chip, in: Theme.buttonShape)
+                    }
+                    .buttonStyle(.plain)
+                }
+                if let seg = model.currentSegment, seg.status == .done || seg.status == .failed {
+                    Button { model.redo(seg.id) } label: {
+                        Text("重新生成这一段")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity, minHeight: 42)
+                            .background(Theme.chip, in: Theme.buttonShape)
+                            .overlay(alignment: .topTrailing) { CornerBadge(text: "AI").offset(x: -6, y: -5) }
+                    }
+                    .buttonStyle(.plain)
+                }
+                Button { model.start() } label: {
+                    Text(model.segments.isEmpty ? "生成视频（\(count) 段）" : "全部重新生成")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(.black)
+                        .frame(maxWidth: .infinity, minHeight: 42)
+                        .background(model.ready ? Theme.accent : Theme.accent.opacity(0.35), in: Theme.buttonShape)
+                        .overlay(alignment: .topTrailing) { CornerBadge(text: "AI").offset(x: -6, y: -5) }
+                }
+                .buttonStyle(.plain)
+                .disabled(!model.ready)
+            }
+        }
+    }
+
+    private func tile(title: String, selected: Bool, @ViewBuilder content: () -> some View, action: @escaping () -> Void) -> some View {
+        let side: CGFloat = Platform.isMac ? 76 : 66
+        return Button(action: action) {
+            VStack(spacing: 5) {
+                content()
+                    .frame(width: side, height: side)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(selected ? Theme.accent : Color.clear, lineWidth: 2.5))
+                Text(title)
+                    .font(.system(size: 11, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Theme.accent : Color.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .frame(width: side)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func pickPhotos() {
+        if Platform.isMac { pickingFiles = true } else { picking = true }
+    }
+
+    private func show(_ message: String) {
+        toast = message
+        Task {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if toast == message { toast = nil }
+        }
+    }
+}
+
+/// 循环播放的视频，没有控制条。
+struct LoopingPlayer: View {
+    let url: URL
+    @State private var player: AVQueuePlayer?
+    @State private var looper: AVPlayerLooper?
+
+    var body: some View {
+        VideoPlayer(player: player)
+            .onAppear {
+                let item = AVPlayerItem(url: url)
+                let queue = AVQueuePlayer()
+                queue.isMuted = true
+                looper = AVPlayerLooper(player: queue, templateItem: item)
+                player = queue
+                queue.play()
+            }
+            .onDisappear {
+                player?.pause()
+                looper = nil
+                player = nil
+            }
+    }
+}
+
+/// Higgsfield 的 Key 和视频模型。
+struct HiggsfieldSettingsView: View {
+    @Environment(\.dismiss) private var dismiss
+    private let hf = HFSettings.shared
+    @State private var keyID = ""
+    @State private var secret = ""
+    @State private var manual = ""
+    @State private var busy = false
+    @State private var status: String?
+    @State private var statusOK = false
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("Key ID", text: $keyID)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .font(.system(.body, design: .monospaced))
+                SecureField("Secret", text: $secret)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .font(.system(.body, design: .monospaced))
+                Button {
+                    hf.setKey(id: keyID, secret: secret)
+                    test()
+                } label: {
+                    HStack {
+                        Text("保存并测试连接")
+                        Spacer()
+                        if busy { ProgressView() }
+                    }
+                }
+                .disabled(busy || keyID.trimmingCharacters(in: .whitespaces).isEmpty || secret.trimmingCharacters(in: .whitespaces).isEmpty)
+                if let status {
+                    Text(status).font(.caption).foregroundStyle(statusOK ? Color.green : Color.orange)
+                }
+            } header: {
+                Text("Higgsfield API Key")
+            }
+
+            Section {
+                ForEach(HFModel.builtin) { m in
+                    Button { hf.setModel(m.id) } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(m.title).foregroundStyle(.white)
+                                Text("\(m.note) · \(m.id)").font(.caption).foregroundStyle(Theme.dim)
+                            }
+                            Spacer()
+                            if hf.modelID == m.id { Image(systemName: "checkmark").foregroundStyle(Theme.accent) }
+                        }
+                    }
+                }
+                if !HFModel.builtin.contains(where: { $0.id == hf.modelID }) {
+                    HStack {
+                        Text(hf.modelID).font(.system(.subheadline, design: .monospaced))
+                        Spacer()
+                        Image(systemName: "checkmark").foregroundStyle(Theme.accent)
+                    }
+                }
+                HStack {
+                    TextField("手动填写接口，比如 kling-video/v3.0/pro/image-to-video", text: $manual)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.system(.subheadline, design: .monospaced))
+                    Button("使用") {
+                        let id = manual.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                        guard !id.isEmpty else { return }
+                        hf.setModel(id)
+                        manual = ""
+                    }
+                    .disabled(manual.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            } header: {
+                Text("视频模型")
+            }
+
+            if hf.spent > 0 {
+                Section {
+                    HStack {
+                        Text("累计花费")
+                        Spacer()
+                        Text("约 $\(String(format: "%.2f", hf.spent))").monospacedDigit().foregroundStyle(Theme.dim)
+                    }
+                }
+            }
+        }
+        .navigationTitle("Higgsfield")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { Button("完成") { dismiss() } }
+        }
+        .onAppear {
+            keyID = hf.keyID
+            secret = hf.secret
+            if hf.isConfigured, hf.verified { status = "已通过测试"; statusOK = true }
+        }
+    }
+
+    private func test() {
+        guard let client = hf.client else { return }
+        busy = true
+        status = nil
+        Task {
+            let problem = await client.verify()
+            busy = false
+            hf.setVerified(problem == nil)
+            statusOK = problem == nil
+            status = problem ?? "已通过测试"
+        }
+    }
+}

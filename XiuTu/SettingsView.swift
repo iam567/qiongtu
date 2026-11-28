@@ -59,6 +59,22 @@ struct SettingsView: View {
                     Text("输出画质")
                 }
 
+                Section {
+                    NavigationLink {
+                        HiggsfieldSettingsView()
+                    } label: {
+                        HStack {
+                            Text("Higgsfield")
+                            Spacer()
+                            Text(!HFSettings.shared.isConfigured ? "未填 Key" : (HFSettings.shared.verified ? HFSettings.shared.model.title : "未通过测试"))
+                                .font(.caption)
+                                .foregroundStyle(!HFSettings.shared.isConfigured ? Theme.dim : (HFSettings.shared.verified ? Color.green : Color.orange))
+                        }
+                    }
+                } header: {
+                    Text("AI Reels 视频")
+                }
+
                 usageSection
 
                 rateSection
