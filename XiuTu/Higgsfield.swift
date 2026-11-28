@@ -53,6 +53,35 @@ struct HFModel: Identifiable, Equatable {
 
     static func == (a: HFModel, b: HFModel) -> Bool { a.id == b.id }
 
+    /// 能选的清晰度：发哪个字段、有哪几档（按各型号文档；MiniMax H3 只有 2K，Kling 3.0 的档位是分开的型号）。
+    var resolutionOptions: (field: String, values: [String])? {
+        if id.hasPrefix("bytedance/seedance-2.0") { return ("resolution", ["480p", "720p", "1080p", "4k"]) }
+        if id.hasPrefix("bytedance/seedance-2.5") { return ("resolution", ["480p", "720p", "1080p"]) }
+        if id.hasPrefix("wan/v2.7") { return ("resolution", ["720p", "1080p"]) }
+        if id.hasPrefix("alibaba/wan-3.0") { return ("resolution", ["480p", "720p", "1080p"]) }
+        if id.hasPrefix("higgsfield/cinema-studio") { return ("resolution", ["480p", "720p"]) }
+        if id == "kling-video/o3/video-reference" { return ("mode", ["std", "pro"]) }
+        if id.hasPrefix("kling-video/o3") { return ("mode", ["std", "pro", "4k"]) }
+        // Magi 2 只在控制台示例里见过 1080p；720p 不认的话估价时会报出来。
+        if id.hasPrefix("sand/magi-2") { return ("resolution", ["720p", "1080p"]) }
+        return nil
+    }
+
+    /// 不选时用的那一档。
+    var defaultResolution: String? {
+        guard let o = resolutionOptions else { return nil }
+        return extra[o.field] as? String ?? o.values.last
+    }
+
+    static func resolutionTitle(_ value: String) -> String {
+        switch value {
+        case "std": return "标准"
+        case "pro": return "高清"
+        case "4k", "4K": return "4K"
+        default: return value
+        }
+    }
+
     private static let six = ["9:16", "16:9", "1:1", "3:4", "4:3"]
     private static let three = ["9:16", "16:9", "1:1"]
 
@@ -201,6 +230,21 @@ final class HFSettings {
         modelIDs[capability] = id
         if Self.mock { return }
         UserDefaults.standard.set(id, forKey: capability.defaultsKey)
+    }
+
+    /// 每个型号选的清晰度（记住上次的）。
+    private(set) var resolutions: [String: String] = UserDefaults.standard.dictionary(forKey: "hfResolution") as? [String: String] ?? [:]
+
+    func resolution(_ model: HFModel) -> String? {
+        guard let o = model.resolutionOptions else { return nil }
+        if let r = resolutions[model.id], o.values.contains(r) { return r }
+        return model.defaultResolution
+    }
+
+    func setResolution(_ value: String, for model: HFModel) {
+        resolutions[model.id] = value
+        if Self.mock { return }
+        UserDefaults.standard.set(resolutions, forKey: "hfResolution")
     }
 
     func setVerified(_ ok: Bool) {

@@ -209,6 +209,9 @@ final class ReelModel {
         var excluded = false
         /// 已经提交给 Higgsfield 的任务（退出再进来可以接着等）。
         var statusURL: String?
+        /// 这一段用的是哪两张照片（调顺序时没变的段可以留着不重做）。
+        var firstID: UUID?
+        var lastID: UUID?
     }
 
     let kind: ReelKind
@@ -352,6 +355,8 @@ final class ReelModel {
         spent = d.spent
         segments = d.segments.map { s in
             var seg = Segment(first: s.first, last: s.last, motion: ReelMotion(rawValue: s.motion) ?? .auto)
+            seg.firstID = photos.indices.contains(s.first) ? photos[s.first].id : nil
+            seg.lastID = s.last.flatMap { photos.indices.contains($0) ? photos[$0].id : nil }
             seg.clip = file(s.clip)
             seg.error = s.error
             seg.cost = s.cost
@@ -539,10 +544,48 @@ final class ReelModel {
         photosChanged()
     }
 
+    /// 拖动排序：把这张挪到 target 那一张的位置。
+    func move(_ id: UUID, to target: UUID) {
+        guard !running, id != target, let from = photos.firstIndex(where: { $0.id == id }),
+              let to = photos.firstIndex(where: { $0.id == target }) else { return }
+        let item = photos.remove(at: from)
+        photos.insert(item, at: to)
+        photosChanged()
+    }
+
+    /// 还没生成的段数（调过顺序、加过照片后）。
+    var missing: Int { segments.filter { $0.status == .pending }.count }
+
+    /// 只生成还缺的那几段，然后剪成整条。
+    func generateMissing() {
+        guard ready else { return }
+        let todo = segments.indices.filter { segments[$0].status == .pending }
+        guard !todo.isEmpty else { return }
+        error = nil
+        output = nil
+        run(todo)
+    }
+
     private func photosChanged() {
         if selected == nil || !photos.contains(where: { $0.id == selected }) { selected = photos.first?.id }
-        segments = []
         output = nil
+        if segments.isEmpty || kind.single {
+            segments = []
+        } else {
+            // 照片变了：重新排段，两张照片没变的段留着不重做（不再花钱），其余的等着补。
+            let old = segments
+            segments = plan().map { seg in
+                guard let done = old.first(where: { $0.firstID == seg.firstID && $0.lastID == seg.lastID && $0.status == .done }) else { return seg }
+                var keep = seg
+                keep.motion = done.motion
+                keep.status = .done
+                keep.clip = done.clip
+                keep.cost = done.cost
+                keep.excluded = done.excluded
+                return keep
+            }
+            if missing == 0 { Task { await stitch() } }
+        }
         // 第一次加照片：画幅跟着第一张走。
         for i in photos.indices where photos[i].preview == nil {
             let url = photos[i].url, id = photos[i].id
@@ -587,11 +630,16 @@ final class ReelModel {
         switch kind {
         case .transition, .beforeAfter:
             return (0..<max(0, photos.count - 1)).map { i in
-                Segment(first: i, last: i + 1, motion: motion == .auto ? ReelMotion.auto(i, kind: kind) : motion)
+                var seg = Segment(first: i, last: i + 1, motion: motion == .auto ? ReelMotion.auto(i, kind: kind) : motion)
+                seg.firstID = photos[i].id
+                seg.lastID = photos[i + 1].id
+                return seg
             }
         case .montage:
             return photos.indices.map { i in
-                Segment(first: i, last: nil, motion: motion == .auto ? ReelMotion.auto(i, kind: kind) : motion)
+                var seg = Segment(first: i, last: nil, motion: motion == .auto ? ReelMotion.auto(i, kind: kind) : motion)
+                seg.firstID = photos[i].id
+                return seg
             }
         case .reference, .text, .videoRemake:
             return [Segment(first: 0, last: nil, motion: motion)]
@@ -625,6 +673,7 @@ final class ReelModel {
     private func body(_ s: Segment, first: String?, last: String?, images: [String] = [], videos: [String] = []) -> [String: Any] {
         let m = hfModel
         var b: [String: Any] = m.extra
+        if let o = m.resolutionOptions, let r = hf.resolution(m) { b[o.field] = r }
         b["prompt"] = prompt(s)
         if let first { b[m.firstField] = first }
         if let last, let field = m.lastField { b[field] = last }
@@ -937,7 +986,8 @@ final class ReelModel {
     func stitch() async {
         let clips = segments.filter { !$0.excluded }.compactMap(\.clip)
         let failed = segments.enumerated().filter { $0.element.status == .failed && !$0.element.excluded }.map { $0.offset + 1 }
-        note = failed.isEmpty ? nil : "第 \(failed.map(String.init).joined(separator: "、")) 段没生成出来，整条里先跳过了，可以单独重新生成"
+        let reason = segments.first { $0.status == .failed && !$0.excluded }?.error.map { "\n原因：" + $0 } ?? ""
+        note = failed.isEmpty ? nil : "第 \(failed.map(String.init).joined(separator: "、")) 段没生成出来，整条里先跳过了，可以单独重新生成" + reason
         error = failed.isEmpty ? nil : error
         guard !clips.isEmpty else {
             output = nil

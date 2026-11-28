@@ -16,6 +16,7 @@ struct ReelView: View {
     @State private var pickedVideos: [PhotosPickerItem] = []
     @FocusState private var typing: Bool
     @State private var askDraft = false
+    @State private var dropTarget: UUID?
     @State private var showSettings = false
     @State private var toast: String?
     private let hf = HFSettings.shared
@@ -167,7 +168,7 @@ struct ReelView: View {
     }
 
     private var estimateKey: String {
-        "\(model.photos.count)|\(model.videos.count)|\(model.seconds)|\(model.aspect.rawValue)|\(hf.modelID(kind.capability))|\(hf.isConfigured)|\(hf.apiKey.count)"
+        "\(model.photos.count)|\(model.videos.count)|\(model.seconds)|\(model.aspect.rawValue)|\(hf.modelID(kind.capability))|\(hf.resolution(model.hfModel) ?? "")|\(hf.isConfigured)|\(hf.apiKey.count)"
     }
 
     private var topBar: some View {
@@ -250,6 +251,13 @@ struct ReelView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            if let seg = model.currentSegment, seg.status == .failed, let why = seg.error, !model.running {
+                Text("这一段：\(why)")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color(red: 1, green: 0.45, blue: 0.4))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             if let error = model.error, model.note == nil {
                 Text(error)
                     .font(.system(size: 12))
@@ -293,6 +301,18 @@ struct ReelView: View {
                 }
             }
             .disabled(model.running)
+            if let options = model.hfModel.resolutionOptions {
+                HScroll {
+                    HRow(spacing: 8) {
+                        ForEach(options.values, id: \.self) { value in
+                            Chip(title: HFModel.resolutionTitle(value), selected: hf.resolution(model.hfModel) == value) {
+                                hf.setResolution(value, for: model.hfModel)
+                            }
+                        }
+                    }
+                }
+                .disabled(model.running)
+            }
             modelRow
             actions
         }
@@ -370,6 +390,26 @@ struct ReelView: View {
                         if index > 0 { Button("往前挪") { model.move(photo.id, by: -1) } }
                         if index < model.photos.count - 1 { Button("往后挪") { model.move(photo.id, by: 1) } }
                         Button("移除", role: .destructive) { model.remove(photo.id) }
+                    }
+                    // 拖到另一张上 = 插到那张的位置。
+                    .draggable(photo.id.uuidString) {
+                        if let image = photo.preview {
+                            Image(uiImage: image).resizable().scaledToFill()
+                                .frame(width: 66, height: 66)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                    }
+                    .dropDestination(for: String.self) { items, _ in
+                        guard let first = items.first, let id = UUID(uuidString: first) else { return false }
+                        withAnimation(.easeInOut(duration: 0.2)) { model.move(id, to: photo.id) }
+                        return true
+                    } isTargeted: { over in
+                        dropTarget = over ? photo.id : (dropTarget == photo.id ? nil : dropTarget)
+                    }
+                    .overlay(alignment: .leading) {
+                        if dropTarget == photo.id {
+                            Capsule().fill(Theme.accent).frame(width: 4, height: Platform.isMac ? 76 : 66).offset(x: -7, y: -10)
+                        }
                     }
                     .disabled(model.running)
                 }
@@ -572,6 +612,18 @@ struct ReelView: View {
                             .overlay(alignment: .topTrailing) { CornerBadge(text: "AI").offset(x: -6, y: -5) }
                     }
                     .buttonStyle(.plain)
+                }
+                if !kind.single, model.missing > 0, model.doneCount > 0 {
+                    Button { model.generateMissing() } label: {
+                        Text("生成缺的 \(model.missing) 段")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(.black)
+                            .frame(maxWidth: .infinity, minHeight: 42)
+                            .background(model.ready ? Theme.accent : Theme.accent.opacity(0.35), in: Theme.buttonShape)
+                            .overlay(alignment: .topTrailing) { CornerBadge(text: "AI").offset(x: -6, y: -5) }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!model.ready)
                 }
                 Button { model.start() } label: {
                     Text(kind.single ? (model.output == nil ? "生成视频" : "再生成一条")
