@@ -195,7 +195,7 @@ struct ReelView: View {
                 }
             }
             if let v = env["XIUTU_REEL_VIDEO"] { model.addVideos([URL(fileURLWithPath: v)]) }
-            if env["XIUTU_AUTORUN"] != nil, kind == .text || (kind == .masterShot && env["XIUTU_REEL_VIDEO"] != nil) {
+            if env["XIUTU_AUTORUN"] != nil, kind == .text || ((kind == .masterShot || kind == .dreamVideo) && env["XIUTU_REEL_VIDEO"] != nil) {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { generate() }
             }
         }
@@ -320,6 +320,7 @@ struct ReelView: View {
                     segmentTools
                 }
             }
+            if kind == .dreamVideo { dreamPicker }
             if kind == .masterShot {
                 ReelSection(title: "拍法") {
                     ReelSegmented(options: [.init(value: true, title: "重新导演", detail: "新分镜·新运镜"),
@@ -330,7 +331,7 @@ struct ReelView: View {
                 masterPicker
                 if model.isFilm { storyboard }
             }
-            if kind != .beforeAfter, kind != .masterShot {
+            if kind != .beforeAfter, kind != .masterShot, kind != .dreamVideo {
                 ReelSection(title: "运镜") {
                     HScroll {
                         HRow(spacing: 8) {
@@ -343,7 +344,7 @@ struct ReelView: View {
                 .disabled(model.running)
             }
             if model.isSingle || kind == .masterShot {
-                TextField(kind == .videoRemake || kind == .masterShot ? "补充要求（可以不写）" : "想要什么样的视频", text: $model.text, axis: .vertical)
+                TextField(kind == .videoRemake || kind == .masterShot || kind == .dreamVideo ? "补充要求（可以不写）" : "想要什么样的视频", text: $model.text, axis: .vertical)
                     .lineLimit(2...5)
                     .focused($typing)
                     .font(.system(size: 14))
@@ -509,7 +510,7 @@ struct ReelView: View {
         HStack(spacing: 8) {
             Menu {
                 // 你的账户用不了的排到后面、标出来。
-                let usable = model.capability.models.filter { (!kind.needsLastFrame || $0.lastField != nil) && (kind != .videoRemake || ($0.videosField != nil && $0.maxVideos > 0)) && (!model.isFilm || ($0.imagesField != nil && !$0.needsVideo)) }
+                let usable = model.capability.models.filter { (!kind.needsLastFrame || $0.lastField != nil) && (kind != .videoRemake || ($0.videosField != nil && $0.maxVideos > 0)) && (!model.isFilm || ($0.imagesField != nil && !$0.needsVideo)) && (kind != .dreamVideo || $0.sourceField != nil) }
                 ForEach(usable.filter { !hf.unavailable($0.id) } + usable.filter { hf.unavailable($0.id) }) { m in
                     Button { hf.setModel(m.id, for: model.capability) } label: {
                         let name = hf.unavailable(m.id) ? m.title + "（账户不可用）" : m.title
@@ -551,7 +552,7 @@ struct ReelView: View {
     private var media: some View {
         HScroll {
             HRow(alignment: .top, spacing: 10) {
-                if kind == .masterShot || kind == .videoRemake { videoTiles }
+                if kind == .masterShot || kind == .videoRemake || kind == .dreamVideo { videoTiles }
                 if model.photos.count < kind.maxPhotos {
                     ReelAddTile(symbol: "photo.badge.plus", title: kind.usesVideos ? "照片" : "添加", loading: model.loading) { pickPhotos() }
                         .disabled(model.running)
@@ -647,6 +648,51 @@ struct ReelView: View {
         }
     }
 
+    /// 梦幻视频：风格色卡、动漫感、三个开关。
+    private var dreamPicker: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            ReelSection(title: "风格") {
+                HScroll {
+                    HRow(spacing: 8) {
+                        ForEach(DreamStyle.allCases) { style in
+                            Button { model.dreamStyle = style } label: {
+                                ZStack(alignment: .bottomLeading) {
+                                    LinearGradient(colors: style.swatch, startPoint: .topLeading, endPoint: .bottomTrailing)
+                                    LinearGradient(colors: [.clear, .black.opacity(0.45)], startPoint: .center, endPoint: .bottom)
+                                    Text(style.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+                                        .shadow(color: .black.opacity(0.5), radius: 2, y: 1)
+                                        .padding(.horizontal, 8).padding(.bottom, 6)
+                                }
+                                .frame(width: 96, height: 58)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .stroke(model.dreamStyle == style ? Theme.accent : Color.white.opacity(0.08), lineWidth: model.dreamStyle == style ? 2.5 : 1))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                Text(model.dreamStyle.summary)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.white.opacity(0.75))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ReelSection(title: "动漫感") {
+                ReelSegmented(options: DreamAnime.allCases.map { .init(value: $0, title: $0.title) }, selection: model.dreamAnime) { model.dreamAnime = $0 }
+            }
+            ReelSection(title: "加点料") {
+                HScroll {
+                    HRow(spacing: 8) {
+                        Chip(title: "梦幻光线", symbol: "sun.max", selected: model.dreamLight) { model.dreamLight.toggle() }
+                        Chip(title: "加景色", symbol: "cloud.sun", selected: model.dreamScenery) { model.dreamScenery.toggle() }
+                        Chip(title: "特效", symbol: "sparkles", selected: model.dreamEffects) { model.dreamEffects.toggle() }
+                    }
+                }
+            }
+        }
+        .disabled(model.running)
+    }
+
     /// 名师镜头：导演色卡 + 电影机（下拉）。
     private var masterPicker: some View {
         ReelSection(title: "导演") {
@@ -704,7 +750,7 @@ struct ReelView: View {
 
     @ViewBuilder
     private var videoTiles: some View {
-        if !(kind == .masterShot && !model.videos.isEmpty) {
+        if !((kind == .masterShot || kind == .dreamVideo) && !model.videos.isEmpty) {
             ReelAddTile(symbol: "video.badge.plus", title: "视频") { pickingVideos = true }
                 .disabled(model.running)
         }
@@ -716,7 +762,7 @@ struct ReelView: View {
                 }
             } action: { focus = .video(clip.id) }
             .contextMenu {
-                if kind == .masterShot { Button("换一段视频") { pickingVideos = true } }
+                if kind == .masterShot || kind == .dreamVideo { Button("换一段视频") { pickingVideos = true } }
                 Button("移除", role: .destructive) { model.remove(clip.id) }
             }
             .disabled(model.running)
