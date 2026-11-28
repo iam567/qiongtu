@@ -15,6 +15,7 @@ struct ReelView: View {
     @State private var pickingVideos = false
     @State private var pickedVideos: [PhotosPickerItem] = []
     @FocusState private var typing: Bool
+    @State private var askDraft = false
     @State private var showSettings = false
     @State private var toast: String?
     private let hf = HFSettings.shared
@@ -69,7 +70,28 @@ struct ReelView: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .navigationBarBackButtonHidden(true)
-        .onDisappear { model.stop() }
+        .onAppear {
+            guard !model.draftReady else { return }
+            if ReelModel.hasDraft(kind) {
+                #if DEBUG
+                let env = ProcessInfo.processInfo.environment
+                if env["XIUTU_REEL_RESTORE"] != nil { return model.restoreDraft() }
+                if env["XIUTU_AUTORUN"] != nil { return model.discardDraft() }
+                #endif
+                askDraft = true
+            } else {
+                model.discardDraft()
+            }
+        }
+        .onChange(of: model.draftSignature) { model.saveDraft() }
+        .alert(draftQuestion, isPresented: $askDraft) {
+            Button("接着编辑") { model.restoreDraft() }
+            Button("重新开始", role: .destructive) { model.discardDraft() }
+        }
+        .onDisappear {
+            model.stop()
+            model.saveDraftNow()
+        }
         .sheet(isPresented: $showSettings) { NavigationStack { HiggsfieldSettingsView() }.preferredColorScheme(.dark) }
         .background {
             Color.clear.imageSource(isPresented: $picking, limit: kind.maxPhotos) { loaders in
@@ -135,6 +157,13 @@ struct ReelView: View {
             try? await Task.sleep(nanoseconds: 400_000_000)
             await model.refreshEstimate()
         }
+    }
+
+    private var draftQuestion: String {
+        guard let date = ReelModel.draftDate(kind) else { return "上次编辑到一半，要接着编辑吗？" }
+        let f = DateFormatter()
+        f.dateFormat = "M月d日 HH:mm"
+        return "\(f.string(from: date)) 编辑到一半的\(kind.title)，要接着编辑吗？"
     }
 
     private var estimateKey: String {

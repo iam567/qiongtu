@@ -207,6 +207,8 @@ final class ReelModel {
         var cost: Double?
         /// 剪辑时去掉了这一段（拼整条时跳过）。
         var excluded = false
+        /// 已经提交给 Higgsfield 的任务（退出再进来可以接着等）。
+        var statusURL: String?
     }
 
     let kind: ReelKind
@@ -234,11 +236,200 @@ final class ReelModel {
 
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var uploaded: [UUID: String] = [:]
-    @ObservationIgnored private let folder = FileManager.default.temporaryDirectory.appendingPathComponent("reel-" + UUID().uuidString)
+    /// 草稿文件夹：照片、参考视频、每段视频、整条都放在这里，退出 App 也还在。
+    @ObservationIgnored private let folder: URL
+    @ObservationIgnored private var saveTask: Task<Void, Never>?
 
     init(kind: ReelKind) {
         self.kind = kind
+        folder = Self.draftFolder(kind)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    // MARK: 草稿
+
+    /// 每种做法各一份草稿：Application Support/穷图/ReelDrafts/<做法>。调试接模拟接口时放临时文件夹。
+    nonisolated static func draftFolder(_ kind: ReelKind) -> URL {
+        if HFSettings.mockFlag {
+            return FileManager.default.temporaryDirectory.appendingPathComponent("ReelDrafts-mock/" + kind.rawValue, isDirectory: true)
+        }
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return base.appendingPathComponent("穷图/ReelDrafts/" + kind.rawValue, isDirectory: true)
+    }
+
+    private struct Draft: Codable {
+        struct Seg: Codable {
+            var first: Int
+            var last: Int?
+            var motion: String
+            var status: String
+            var clip: String?
+            var error: String?
+            var cost: Double?
+            var excluded: Bool
+            var statusURL: String?
+        }
+        var photos: [String]
+        var videos: [String]
+        var text: String
+        var motion: String
+        var aspect: String
+        var seconds: Int
+        var segments: [Seg]
+        var output: String?
+        var spent: Double
+        var saved: Date
+    }
+
+    nonisolated static func hasDraft(_ kind: ReelKind) -> Bool {
+        let url = draftFolder(kind).appendingPathComponent("draft.json")
+        guard let data = try? Data(contentsOf: url), let d = try? JSONDecoder().decode(Draft.self, from: data) else { return false }
+        return !d.photos.isEmpty || !d.videos.isEmpty || !d.text.isEmpty
+    }
+
+    /// 草稿什么时候存的（问要不要接着编辑时显示）。
+    nonisolated static func draftDate(_ kind: ReelKind) -> Date? {
+        let url = draftFolder(kind).appendingPathComponent("draft.json")
+        guard let data = try? Data(contentsOf: url), let d = try? JSONDecoder().decode(Draft.self, from: data) else { return nil }
+        return d.saved
+    }
+
+    /// 草稿要存的东西变了没有（页面看着它，一变就存）。
+    var draftSignature: String {
+        let segs = segments.map { "\($0.status)\($0.clip?.lastPathComponent ?? "")\($0.excluded)\($0.statusURL ?? "")\($0.motion.rawValue)" }.joined(separator: ",")
+        return "\(photos.map(\.url.lastPathComponent))|\(videos.map(\.url.lastPathComponent))|\(text)|\(motion.rawValue)|\(aspect.rawValue)|\(seconds)|\(segs)|\(output?.lastPathComponent ?? "")"
+    }
+
+    /// 进页面时已经决定了接着编辑还是重新开始（之前不存，免得把旧草稿冲掉）。
+    var draftReady = false
+
+    /// 停手半秒后存一次。
+    func saveDraft() {
+        guard draftReady else { return }
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard let self, !Task.isCancelled else { return }
+            self.writeDraft()
+        }
+    }
+
+    /// 马上存（离开页面时）。
+    func saveDraftNow() {
+        guard draftReady else { return }
+        saveTask?.cancel()
+        writeDraft()
+    }
+
+    private func writeDraft() {
+        let segs = segments.map { s in
+            Draft.Seg(first: s.first, last: s.last, motion: s.motion.rawValue, status: "\(s.status)", clip: s.clip?.lastPathComponent,
+                      error: s.error, cost: s.cost, excluded: s.excluded, statusURL: s.statusURL)
+        }
+        let d = Draft(photos: photos.map(\.url.lastPathComponent), videos: videos.map(\.url.lastPathComponent), text: text,
+                      motion: motion.rawValue, aspect: aspect.rawValue, seconds: seconds, segments: segs,
+                      output: output?.lastPathComponent, spent: spent, saved: Date())
+        guard let data = try? JSONEncoder().encode(d) else { return }
+        try? data.write(to: folder.appendingPathComponent("draft.json"), options: .atomic)
+    }
+
+    /// 接着上次的草稿编辑；生成到一半的段接着等 Higgsfield 的结果。
+    func restoreDraft() {
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent("draft.json")),
+              let d = try? JSONDecoder().decode(Draft.self, from: data) else { return }
+        let fm = FileManager.default
+        func file(_ name: String?) -> URL? {
+            guard let name else { return nil }
+            let url = folder.appendingPathComponent(name)
+            return fm.fileExists(atPath: url.path) ? url : nil
+        }
+        photos = d.photos.compactMap(file).map { Photo(url: $0) }
+        videos = []
+        text = d.text
+        motion = ReelMotion(rawValue: d.motion) ?? .auto
+        aspect = ReelAspect(rawValue: d.aspect) ?? .portrait
+        seconds = d.seconds
+        spent = d.spent
+        segments = d.segments.map { s in
+            var seg = Segment(first: s.first, last: s.last, motion: ReelMotion(rawValue: s.motion) ?? .auto)
+            seg.clip = file(s.clip)
+            seg.error = s.error
+            seg.cost = s.cost
+            seg.excluded = s.excluded
+            seg.statusURL = s.statusURL
+            if seg.clip != nil {
+                seg.status = .done
+            } else if s.status == "failed" {
+                seg.status = .failed
+            } else if seg.statusURL != nil {
+                seg.status = .queued
+            } else {
+                seg.status = .pending
+            }
+            return seg
+        }
+        output = file(d.output)
+        selected = photos.first?.id
+        selectedSegment = nil
+        loadThumbnails()
+        addVideos(d.videos.compactMap(file), keepSegments: true)
+        draftReady = true
+        resumeWaiting()
+    }
+
+    /// 不要草稿，从头开始：清掉草稿文件夹里这次没在用的文件。
+    func discardDraft() {
+        let fm = FileManager.default
+        let using = Set((photos + videos).map(\.url.lastPathComponent))
+        for url in (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] where !using.contains(url.lastPathComponent) {
+            try? fm.removeItem(at: url)
+        }
+        draftReady = true
+        saveDraft()
+    }
+
+    /// 草稿里已经提交给 Higgsfield、还没出结果的段：接着等。
+    private func resumeWaiting() {
+        let waiting = segments.indices.filter { segments[$0].status == .queued && segments[$0].statusURL != nil }
+        guard !waiting.isEmpty, let client = hf.client else { return }
+        running = true
+        started = Date()
+        task = Task { [weak self] in
+            guard let self else { return }
+            await withTaskGroup(of: Void.self) { group in
+                for i in waiting {
+                    let seg = self.segments[i], id = seg.id
+                    guard let statusURL = seg.statusURL else { continue }
+                    let dest = self.folder.appendingPathComponent("\(id.uuidString).mp4")
+                    let mark: @Sendable (String) async -> Void = { [weak self] state in
+                        await self?.update(id) { $0.status = state == "in_progress" ? .running : .queued }
+                    }
+                    group.addTask { [weak self] in
+                        do {
+                            let video = try await client.wait(statusURL, progress: mark)
+                            let (tmp, _) = try await URLSession.shared.download(from: video)
+                            try? FileManager.default.removeItem(at: dest)
+                            try FileManager.default.moveItem(at: tmp, to: dest)
+                            await self?.finished(id, clip: dest, cost: seg.cost)
+                        } catch is CancellationError {
+                        } catch {
+                            await self?.update(id) {
+                                $0.status = .failed
+                                $0.error = "上次没等完的这一段取不回来了（\(error.localizedDescription)），可以重新生成"
+                                $0.statusURL = nil
+                            }
+                        }
+                    }
+                }
+            }
+            guard !Task.isCancelled else { return }
+            self.running = false
+            if self.kind.single {
+                self.output = self.segments.first?.clip
+            } else {
+                await self.stitch()
+            }
+        }
     }
 
     var hf: HFSettings { HFSettings.shared }
@@ -285,10 +476,19 @@ final class ReelModel {
 
     func add(urls: [URL]) {
         for url in urls where photos.count < kind.maxPhotos {
-            _ = url.startAccessingSecurityScopedResource()
-            photos.append(Photo(url: url))
+            // 拷进草稿文件夹：退出 App 再进来也能读到。
+            guard let copy = copyIn(url) else { continue }
+            photos.append(Photo(url: copy))
         }
         photosChanged()
+    }
+
+    private func copyIn(_ url: URL) -> URL? {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let ext = url.pathExtension.isEmpty ? "img" : url.pathExtension
+        let dest = folder.appendingPathComponent(UUID().uuidString + "." + ext)
+        return (try? FileManager.default.copyItem(at: url, to: dest)) != nil ? dest : nil
     }
 
     func add(loaders: [ImageLoader]) {
@@ -312,9 +512,9 @@ final class ReelModel {
     }
 
     /// 参考视频：先拿一帧当缩略图。
-    func addVideos(_ urls: [URL]) {
-        for url in urls where videos.count < 10 {
-            _ = url.startAccessingSecurityScopedResource()
+    func addVideos(_ urls: [URL], keepSegments: Bool = false) {
+        for source in urls where videos.count < 10 {
+            let url = source.path.hasPrefix(folder.path) ? source : (copyIn(source) ?? source)
             let clip = Photo(url: url)
             videos.append(clip)
             let id = clip.id
@@ -326,6 +526,7 @@ final class ReelModel {
                 if let k = videos.firstIndex(where: { $0.id == id }), let cg { videos[k].preview = UIImage(cgImage: cg) }
             }
         }
+        if keepSegments { return }
         segments = []
         output = nil
     }
@@ -353,6 +554,18 @@ final class ReelModel {
                     let r = image.size.width / max(image.size.height, 1)
                     aspect = r > 1.2 ? .landscape : (r > 0.85 ? .square : .portrait)
                 }
+            }
+        }
+    }
+
+    /// 草稿恢复时补缩略图（不动分段和画幅）。
+    private func loadThumbnails() {
+        for i in photos.indices where photos[i].preview == nil {
+            let url = photos[i].url, id = photos[i].id
+            Task {
+                let image = await Task.detached(priority: .userInitiated) { Self.thumbnail(url) }.value
+                guard let k = photos.firstIndex(where: { $0.id == id }) else { return }
+                photos[k].preview = image
             }
         }
     }
@@ -551,7 +764,10 @@ final class ReelModel {
                             do {
                                 let cost = await client.estimate(model.id, body)
                                 let status = try await client.submit(model.id, body)
-                                await self?.update(id) { $0.status = .queued }
+                                await self?.update(id) {
+                                    $0.status = .queued
+                                    $0.statusURL = status
+                                }
                                 let video = try await client.wait(status, progress: mark)
                                 let (tmp, _) = try await URLSession.shared.download(from: video)
                                 try? FileManager.default.removeItem(at: dest)
@@ -607,7 +823,10 @@ final class ReelModel {
                 let body = self.body(seg, first: nil, last: nil, images: imageURLs, videos: videoURLs)
                 let cost = await client.estimate(model.id, body)
                 let status = try await client.submit(model.id, body)
-                self.update(id) { $0.status = .queued }
+                self.update(id) {
+                    $0.status = .queued
+                    $0.statusURL = status
+                }
                 let mark: @Sendable (String) async -> Void = { [weak self] state in
                     await self?.update(id) { $0.status = state == "in_progress" ? .running : .queued }
                 }

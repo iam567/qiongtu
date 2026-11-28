@@ -126,6 +126,14 @@ struct MacRootView: View {
         .onAppear {
             configureWindow()
             checkDraft()
+            #if DEBUG
+            // 调试：不带文件也能直接进 AI Reels 的某一页（测草稿恢复）。
+            if let s = ProcessInfo.processInfo.environment["XIUTU_SCREEN"], s.hasPrefix("reel:"),
+               ProcessInfo.processInfo.environment["XIUTU_REEL_RESTORE"] != nil,
+               let kind = ReelKind(rawValue: String(s.dropFirst(5))) {
+                screen = .reel(kind, id: UUID())
+            }
+            #endif
         }
         .onChange(of: session.page) {
             guard let page = session.page else { return }

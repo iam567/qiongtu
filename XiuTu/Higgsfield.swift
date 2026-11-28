@@ -135,7 +135,9 @@ final class HFSettings {
     private(set) var apiKey = HFSettings.mock ? "test:test" : HFSettings.storedKey()
 
     /// 调试：接本机的模拟接口时，不读也不写真正的 Key 和花费。
-    static var mock: Bool {
+    static var mock: Bool { mockFlag }
+
+    nonisolated static var mockFlag: Bool {
         #if DEBUG
         return ProcessInfo.processInfo.environment["XIUTU_HF_BASE"] != nil
         #else
