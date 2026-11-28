@@ -342,7 +342,7 @@ struct ReelView: View {
     private var actions: some View {
         if !hf.isConfigured {
             Button { showSettings = true } label: {
-                Text("填写 Higgsfield 的 Key")
+                Text("填写 Higgsfield 的 API Key")
                     .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(.black)
                     .frame(maxWidth: .infinity, minHeight: 42)
@@ -470,8 +470,8 @@ struct LoopingPlayer: View {
 struct HiggsfieldSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     private let hf = HFSettings.shared
-    @State private var keyID = ""
-    @State private var secret = ""
+    @State private var key = ""
+    @State private var showKey = false
     @State private var manual = ""
     @State private var busy = false
     @State private var status: String?
@@ -480,16 +480,24 @@ struct HiggsfieldSettingsView: View {
     var body: some View {
         Form {
             Section {
-                TextField("Key ID", text: $keyID)
+                HStack {
+                    Group {
+                        if showKey {
+                            TextField("粘贴 API Key", text: $key)
+                        } else {
+                            SecureField("粘贴 API Key", text: $key)
+                        }
+                    }
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .font(.system(.body, design: .monospaced))
-                SecureField("Secret", text: $secret)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .font(.system(.body, design: .monospaced))
+                    Button { showKey.toggle() } label: {
+                        Image(systemName: showKey ? "eye.slash" : "eye").foregroundStyle(Theme.dim)
+                    }
+                    .buttonStyle(.plain)
+                }
                 Button {
-                    hf.setKey(id: keyID, secret: secret)
+                    hf.setKey(key)
                     test()
                 } label: {
                     HStack {
@@ -498,7 +506,7 @@ struct HiggsfieldSettingsView: View {
                         if busy { ProgressView() }
                     }
                 }
-                .disabled(busy || keyID.trimmingCharacters(in: .whitespaces).isEmpty || secret.trimmingCharacters(in: .whitespaces).isEmpty)
+                .disabled(busy || key.trimmingCharacters(in: .whitespaces).isEmpty)
                 if let status {
                     Text(status).font(.caption).foregroundStyle(statusOK ? Color.green : Color.orange)
                 }
@@ -559,8 +567,7 @@ struct HiggsfieldSettingsView: View {
             ToolbarItem(placement: .topBarTrailing) { Button("完成") { dismiss() } }
         }
         .onAppear {
-            keyID = hf.keyID
-            secret = hf.secret
+            key = hf.apiKey
             if hf.isConfigured, hf.verified { status = "已通过测试"; statusOK = true }
         }
     }

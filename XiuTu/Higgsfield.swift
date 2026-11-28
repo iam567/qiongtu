@@ -47,14 +47,14 @@ struct HFModel: Identifiable, Equatable {
     }
 }
 
-/// Higgsfield 的 Key（Key ID + Secret）和选用的模型。
+/// Higgsfield 的 API Key 和选用的模型。
+/// 控制台给的是一整串 Key（文档里写作 "Key ID:Secret"），原样放进 Authorization 头。
 @MainActor
 @Observable
 final class HFSettings {
     static let shared = HFSettings()
 
-    private(set) var keyID = HFSettings.mock ? "test" : Keychain.get("higgsfield.id")
-    private(set) var secret = HFSettings.mock ? "test" : Keychain.get("higgsfield.secret")
+    private(set) var apiKey = HFSettings.mock ? "test:test" : HFSettings.storedKey()
 
     /// 调试：接本机的模拟接口时，不读也不写真正的 Key 和花费。
     static var mock: Bool {
@@ -69,19 +69,28 @@ final class HFSettings {
     private(set) var verified = UserDefaults.standard.bool(forKey: "hfVerified")
     private(set) var spent = UserDefaults.standard.double(forKey: "hfSpent")
 
-    var isConfigured: Bool { !keyID.isEmpty && !secret.isEmpty }
+    var isConfigured: Bool { !apiKey.isEmpty }
+
+    /// 以前分开存的 Key ID 和 Secret 合成一串。
+    private static func storedKey() -> String {
+        let key = Keychain.get("higgsfield.key")
+        if !key.isEmpty { return key }
+        let id = Keychain.get("higgsfield.id"), secret = Keychain.get("higgsfield.secret")
+        return id.isEmpty ? "" : (secret.isEmpty ? id : id + ":" + secret)
+    }
 
     var model: HFModel { HFModel.builtin.first { $0.id == modelID } ?? .custom(modelID) }
 
-    func setKey(id: String, secret: String) {
+    func setKey(_ value: String) {
         if Self.mock { return }
-        let id = id.trimmingCharacters(in: .whitespacesAndNewlines)
-        let secret = secret.trimmingCharacters(in: .whitespacesAndNewlines)
-        if id != keyID || secret != self.secret { setVerified(false) }
-        keyID = id
-        self.secret = secret
-        Keychain.set(id, account: "higgsfield.id")
-        Keychain.set(secret, account: "higgsfield.secret")
+        // 粘贴时可能带上了 "Key " 前缀或者换行。
+        var key = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if key.lowercased().hasPrefix("key ") { key = String(key.dropFirst(4)).trimmingCharacters(in: .whitespaces) }
+        if key != apiKey { setVerified(false) }
+        apiKey = key
+        Keychain.set(key, account: "higgsfield.key")
+        Keychain.set("", account: "higgsfield.id")
+        Keychain.set("", account: "higgsfield.secret")
     }
 
     func setModel(_ id: String) {
@@ -103,16 +112,16 @@ final class HFSettings {
     var client: HFClient? {
         guard isConfigured else { return nil }
         #if DEBUG
-        if let base = ProcessInfo.processInfo.environment["XIUTU_HF_BASE"] { return HFClient(keyID: keyID, secret: secret, base: base) }
+        if let base = ProcessInfo.processInfo.environment["XIUTU_HF_BASE"] { return HFClient(key: apiKey, base: base) }
         #endif
-        return HFClient(keyID: keyID, secret: secret)
+        return HFClient(key: apiKey)
     }
 }
 
 /// Higgsfield 接口：上传图片、提交生成、等结果。全部走 https://api.higgsfield.ai。
 struct HFClient: Sendable {
-    let keyID: String
-    let secret: String
+    /// 控制台给的整串 Key。
+    let key: String
     var base = "https://api.higgsfield.ai"
 
     struct Failure: Error, LocalizedError {
@@ -125,7 +134,7 @@ struct HFClient: Sendable {
         guard let url else { throw Failure(text: "接口地址不对：\(path)") }
         var r = URLRequest(url: url, timeoutInterval: 60)
         r.httpMethod = method
-        r.setValue("Key \(keyID):\(secret)", forHTTPHeaderField: "Authorization")
+        r.setValue("Key \(key)", forHTTPHeaderField: "Authorization")
         r.setValue("application/json", forHTTPHeaderField: "Accept")
         if let json {
             r.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -150,7 +159,7 @@ struct HFClient: Sendable {
         else if let list = body["detail"] as? [[String: Any]] { detail = list.compactMap { $0["msg"] as? String }.joined(separator: "；") }
         if detail.isEmpty { detail = String(data: data.prefix(300), encoding: .utf8) ?? "" }
         switch status {
-        case 401: return "Higgsfield 的 Key 不对（Key ID 或 Secret 错了）。"
+        case 401: return "Higgsfield 的 API Key 不对，重新复制一遍完整的 Key 再试。"
         case 403: return "Higgsfield 账户余额不足，充值后再试。"
         case 404: return "Higgsfield 上找不到这个模型，或者你的账户不能用它：\(detail)"
         case 423, 503: return "这个模型暂时不可用，过一会儿再试。"
