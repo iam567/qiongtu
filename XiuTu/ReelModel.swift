@@ -232,6 +232,9 @@ final class ReelModel {
     var output: URL?
     var error: String?
     var estimate: Double?
+    /// 换成别的时长 / 清晰度时整条约多少钱（按钮上显示）。
+    var secondEstimates: [Int: Double] = [:]
+    var resolutionEstimates: [String: Double] = [:]
     /// 估价时接口就拒了的原因（参数不对、模型不存在）；有它就先别生成。
     var rejected: String?
     var spent: Double = 0
@@ -670,17 +673,18 @@ final class ReelModel {
         }
     }
 
-    private func body(_ s: Segment, first: String?, last: String?, images: [String] = [], videos: [String] = []) -> [String: Any] {
+    private func body(_ s: Segment, first: String?, last: String?, images: [String] = [], videos: [String] = [],
+                      seconds: Int? = nil, resolution: String? = nil) -> [String: Any] {
         let m = hfModel
         var b: [String: Any] = m.extra
-        if let o = m.resolutionOptions, let r = hf.resolution(m) { b[o.field] = r }
+        if let o = m.resolutionOptions, let r = resolution ?? hf.resolution(m) { b[o.field] = r }
         b["prompt"] = prompt(s)
         if let first { b[m.firstField] = first }
         if let last, let field = m.lastField { b[field] = last }
         if !images.isEmpty, let field = m.imagesField { b[field] = images }
         if !videos.isEmpty, let field = m.videosField { b[field] = videos }
         if let field = m.cameraField, let move = s.motion.cinemaStudio { b[field] = move }
-        b["duration"] = min(max(seconds, m.minSeconds), m.maxSeconds)
+        b["duration"] = min(max(seconds ?? self.seconds, m.minSeconds), m.maxSeconds)
         if m.aspects.contains(aspect.rawValue) { b["aspect_ratio"] = aspect.rawValue }
         return b
     }
@@ -697,23 +701,48 @@ final class ReelModel {
         let parts = plan()
         guard let first = parts.first else { estimate = nil; return }
         let sample = "https://example.com/frame.jpg"
-        let probe: [String: Any]
-        switch kind {
-        case .text: probe = body(first, first: nil, last: nil)
-        case .reference, .videoRemake:
-            probe = body(first, first: nil, last: nil, images: photos.isEmpty ? [] : [sample],
-                         videos: videos.isEmpty ? [] : ["https://example.com/clip.mp4"])
-        default: probe = body(first, first: sample, last: first.last == nil ? nil : sample)
+        func probe(seconds: Int? = nil, resolution: String? = nil) -> [String: Any] {
+            switch kind {
+            case .text: return body(first, first: nil, last: nil, seconds: seconds, resolution: resolution)
+            case .reference, .videoRemake:
+                return body(first, first: nil, last: nil, images: photos.isEmpty ? [] : [sample],
+                            videos: videos.isEmpty ? [] : ["https://example.com/clip.mp4"], seconds: seconds, resolution: resolution)
+            default: return body(first, first: sample, last: first.last == nil ? nil : sample, seconds: seconds, resolution: resolution)
+            }
         }
-        switch await client.check(hfModel.id, probe) {
+        // 段数：剪辑时去掉的不算。
+        let count = Double(max(1, segments.isEmpty ? parts.count : segments.filter { !$0.excluded }.count))
+        let model = hfModel
+        switch await client.check(model.id, probe()) {
         case .success(let one):
-            estimate = one.map { $0 * Double(parts.count) }
+            estimate = one.map { $0 * count }
         case .rejected(let why):
             estimate = nil
             rejected = why
+            secondEstimates = [:]
+            resolutionEstimates = [:]
+            return
         case .unknown:
             estimate = nil
         }
+        // 估价不收费：每个时长、每档清晰度各问一次，标在按钮上。
+        var bySeconds: [Int: Double] = [:]
+        for s in secondChoices {
+            if case .success(let one?) = await client.check(model.id, probe(seconds: s)) { bySeconds[s] = one * count }
+        }
+        var byResolution: [String: Double] = [:]
+        for r in model.resolutionOptions?.values ?? [] {
+            if case .success(let one?) = await client.check(model.id, probe(resolution: r)) { byResolution[r] = one * count }
+        }
+        guard !Task.isCancelled else { return }
+        secondEstimates = bySeconds
+        resolutionEstimates = byResolution
+    }
+
+    /// 按钮上的价钱（整条的）："共约 $1.20"。
+    static func money(_ usd: Double?) -> String? {
+        guard let usd else { return nil }
+        return usd < 0.995 ? String(format: "共约 $%.2f", usd) : String(format: "共约 $%.1f", usd)
     }
 
     // MARK: 生成

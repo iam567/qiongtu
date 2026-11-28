@@ -296,7 +296,8 @@ struct ReelView: View {
                         Chip(title: a.title, selected: model.aspect == a) { model.aspect = a }
                     }
                     ForEach(model.secondChoices, id: \.self) { s in
-                        Chip(title: kind.single ? "\(s) 秒" : "每段 \(s) 秒", selected: model.seconds == s) { model.seconds = s }
+                        Chip(title: [kind.single ? "\(s) 秒" : "每段 \(s) 秒", ReelModel.money(model.secondEstimates[s])].compactMap { $0 }.joined(separator: " · "),
+                             selected: model.seconds == s) { model.seconds = s }
                     }
                 }
             }
@@ -305,7 +306,8 @@ struct ReelView: View {
                 HScroll {
                     HRow(spacing: 8) {
                         ForEach(options.values, id: \.self) { value in
-                            Chip(title: HFModel.resolutionTitle(value), selected: hf.resolution(model.hfModel) == value) {
+                            Chip(title: [HFModel.resolutionTitle(value), ReelModel.money(model.resolutionEstimates[value])].compactMap { $0 }.joined(separator: " · "),
+                                 selected: hf.resolution(model.hfModel) == value) {
                                 hf.setResolution(value, for: model.hfModel)
                             }
                         }
@@ -353,7 +355,7 @@ struct ReelView: View {
             .disabled(model.running)
             Spacer(minLength: 0)
             if let estimate = model.estimate, model.segments.isEmpty || model.output == nil {
-                Text("约 $\(String(format: "%.2f", estimate))")
+                Text("整条约 $\(String(format: "%.2f", estimate))")
                     .font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.dim)
             }
             if model.spent > 0 {
