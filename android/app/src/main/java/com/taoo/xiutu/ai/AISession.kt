@@ -145,6 +145,10 @@ class AISession(model: EditorModel) : ToolSession(model, Tool.AI), AiToolApi {
     private var resultRegion by mutableStateOf(false)
     /** AI 修手：面板只留涂抹和开始。 */
     private var handFix by mutableStateOf(false)
+    private val handPrefs get() = model.context.getSharedPreferences("xiutu", android.content.Context.MODE_PRIVATE)
+    /** AI 修手画成谁的手（记住上次选的）。 */
+    private var handKind by mutableStateOf(HandKind.entries.firstOrNull { it.name == handPrefs.getString("handKind", null) } ?: HandKind.FEMALE)
+    private var handLook by mutableStateOf(HandLook.entries.firstOrNull { it.name == handPrefs.getString("handLook", null) } ?: HandLook.NATURAL)
     /** 这条指令只该动身体的哪一块。 */
     private var part: BodyPart? = null
     private var mono = false
@@ -252,7 +256,7 @@ class AISession(model: EditorModel) : ToolSession(model, Tool.AI), AiToolApi {
             error = "先涂住要修的手。"
             return
         }
-        prompt = AIIntent.HAND_PROMPT
+        prompt = AIIntent.HAND_PROMPT + handKind.prompt(handLook)
         presetTitle = "修手"
         faceCrop = false
         hairCrop = false
@@ -1093,6 +1097,20 @@ class AISession(model: EditorModel) : ToolSession(model, Tool.AI), AiToolApi {
     @Composable
     private fun HandControls() {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (k in HandKind.entries) Chip(k.title, selected = handKind == k) {
+                    handKind = k
+                    handPrefs.edit().putString("handKind", k.name).apply()
+                }
+            }
+            if (handKind == HandKind.FEMALE) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (l in HandLook.entries) Chip(l.title, selected = handLook == l) {
+                        handLook = l
+                        handPrefs.edit().putString("handLook", l.name).apply()
+                    }
+                }
+            }
             BrushRow()
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 BackPill("返回") { handFix = false }
