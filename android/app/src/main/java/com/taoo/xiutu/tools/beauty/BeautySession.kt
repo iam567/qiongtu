@@ -60,6 +60,7 @@ import com.taoo.xiutu.editor.ModeSelectable
 import com.taoo.xiutu.editor.Tool
 import com.taoo.xiutu.editor.ToolSession
 import com.taoo.xiutu.ml.FaceDetector
+import com.taoo.xiutu.ml.FaceFinder
 import com.taoo.xiutu.ml.FaceInfo
 import com.taoo.xiutu.ui.Chip
 import com.taoo.xiutu.ui.CornerBadge
@@ -77,6 +78,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
@@ -100,6 +102,12 @@ class BeautySession(model: EditorModel) : ToolSession(model, Tool.BEAUTY), ModeS
         private set
     var detectingFaces by mutableStateOf(false)
         private set
+    /** 有好几张脸：先在画面上框出来，等用户点一张。 */
+    var facePicking by mutableStateOf(false)
+    private var faceBoxImage by mutableStateOf<Bitmap?>(null)
+    private var addingFace = false
+
+    override val canvasImage: Bitmap? get() = if (facePicking && !model.comparing) faceBoxImage else null
 
     /** 画布要放大到的区域（归一化坐标）。 */
     private var focus by mutableStateOf<RectF?>(null)
@@ -192,7 +200,7 @@ class BeautySession(model: EditorModel) : ToolSession(model, Tool.BEAUTY), ModeS
             beauty = beauty.copy(faces = found.firstOrNull()?.let { listOf(it) } ?: emptyList())
             faceIndex = 0
             detectingFaces = false
-            updateFocus()
+            if (found.size > 1) pickFaces() else updateFocus()
             if (runFavoriteAfterDetect) {
                 runFavoriteAfterDetect = false
                 if (found.isNotEmpty()) runFavoriteFace()
@@ -239,8 +247,55 @@ class BeautySession(model: EditorModel) : ToolSession(model, Tool.BEAUTY), ModeS
     fun faceEdited(index: Int): Boolean =
         if (index == faceIndex) hasResult || !beauty.isIdentity else index in editedFaces
 
+    /** 回到全图，把每张脸框出来让用户点。 */
+    fun pickFaces() {
+        if (faces.isEmpty() || running) return
+        facePicking = true
+        focus = null
+        faceBoxImage = drawFaceBoxes()
+    }
+
+    private fun drawFaceBoxes(): Bitmap? {
+        val image = model.base ?: return null
+        val out = image.copy(Bitmap.Config.ARGB_8888, true)
+        val c = android.graphics.Canvas(out)
+        val w = out.width.toFloat()
+        val h = out.height.toFloat()
+        val line = max(2f, max(w, h) * 0.0035f)
+        val stroke = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { style = android.graphics.Paint.Style.STROKE }
+        val fill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.rgb(255, 184, 51) }
+        val text = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.BLACK
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }
+        for ((i, face) in faces.withIndex()) {
+            val b = face.box
+            val r = RectF(b.left * w, b.top * h, b.right * w, b.bottom * h)
+            r.inset(-r.width() * 0.18f, -r.height() * 0.22f)
+            val corner = min(r.width(), r.height()) * 0.12f
+            stroke.color = android.graphics.Color.argb(90, 0, 0, 0)
+            stroke.strokeWidth = line * 2.2f
+            c.drawRoundRect(r, corner, corner, stroke)
+            stroke.color = android.graphics.Color.WHITE
+            stroke.strokeWidth = line
+            c.drawRoundRect(r, corner, corner, stroke)
+            // 编号，和面板上的"第几张"对上。
+            text.textSize = max(12f, min(r.width() * 0.32f, max(w, h) * 0.03f))
+            val label = "${i + 1}"
+            val tw = text.measureText(label)
+            val th = text.textSize
+            var top = r.top - th * 1.15f
+            if (top < 0) top = r.top + line
+            val tag = RectF(r.left, top, r.left + tw + th * 0.7f, top + th * 1.1f)
+            c.drawRoundRect(tag, tag.height() * 0.3f, tag.height() * 0.3f, fill)
+            c.drawText(label, tag.centerX() - tw / 2, tag.centerY() + th * 0.35f, text)
+        }
+        return out
+    }
+
     fun selectFace(index: Int) {
         if (index !in faces.indices || running) return
+        facePicking = false
         if (index == faceIndex) return updateFocus()
         // 存下当前这张脸的状态
         val edit = currentAIEdit()
@@ -265,7 +320,7 @@ class BeautySession(model: EditorModel) : ToolSession(model, Tool.BEAUTY), ModeS
 
     /** 点画面：点到哪张脸就切到哪张。 */
     private fun tapFace(point: PointF) {
-        if (running || faces.size <= 1) return
+        if (running || detectingFaces) return
         var best: Int? = null
         var bestDistance = Float.MAX_VALUE
         for ((i, face) in faces.withIndex()) {
@@ -275,7 +330,20 @@ class BeautySession(model: EditorModel) : ToolSession(model, Tool.BEAUTY), ModeS
             val d = hypot(point.x - b.centerX(), point.y - b.centerY())
             if (d < bestDistance) { best = i; bestDistance = d }
         }
-        best?.let { selectFace(it) }
+        best?.let { return selectFace(it) }
+        // 点的不是已经找到的脸：在那儿放大了找，真找到脸就加进来并选中。
+        if (addingFace) return
+        addingFace = true
+        model.scope.launch {
+            val face = withContext(Dispatchers.Default) {
+                runCatching { model.faceSearch.source()?.let { FaceFinder.at(point, it) } }.getOrNull()
+            }
+            addingFace = false
+            if (closed || face == null || (face.contour.isEmpty() && face.leftEye.isEmpty())) return@launch
+            if (faces.any { FaceFinder.same(it.box, face.box) }) return@launch
+            faces = faces + face
+            selectFace(faces.size - 1)
+        }
     }
 
     /** 当前这次 AI 结果对应的编辑步骤；还没有结果时是 null。 */
@@ -565,8 +633,10 @@ class BeautySession(model: EditorModel) : ToolSession(model, Tool.BEAUTY), ModeS
                 }
                 faces.isEmpty() -> FaceRescue(model, "这张图里没有找到人脸")
                 else -> {
-                    if (faces.size > 1) FacePicker()
-                    if (mode == Mode.AI) AISection() else ManualSection()
+                    if (faces.size > 1 || facePicking) FacePicker()
+                    if (!facePicking) {
+                        if (mode == Mode.AI) AISection() else ManualSection()
+                    }
                 }
             }
         }
@@ -581,9 +651,9 @@ class BeautySession(model: EditorModel) : ToolSession(model, Tool.BEAUTY), ModeS
         ) {
             Text("修哪张脸", fontSize = 12.sp, color = Theme.dim)
             for (index in faces.indices) {
-                Chip(if (faceEdited(index)) "第 ${index + 1} 张 ✓" else "第 ${index + 1} 张", faceIndex == index) { selectFace(index) }
+                Chip(if (faceEdited(index)) "第 ${index + 1} 张 ✓" else "第 ${index + 1} 张", !facePicking && faceIndex == index) { selectFace(index) }
             }
-            Chip("看全图", false) { focus = null }
+            if (!facePicking) Chip("看全图", false) { pickFaces() }
         }
     }
 
