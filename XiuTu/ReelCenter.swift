@@ -1,5 +1,6 @@
 import AVFoundation
 import SwiftUI
+import UserNotifications
 
 /// AI Reels 的后台：每种做法一个正在编辑 / 生成的任务，离开页面也接着跑；回到页面接着看。
 @MainActor
@@ -19,6 +20,38 @@ final class ReelCenter {
     /// 正在生成（或拼接）的。
     var running: [ReelModel] {
         ReelKind.allCases.compactMap { models[$0] }.filter { $0.running || $0.stitching }
+    }
+
+    /// App 一打开：草稿里还有交给 Higgsfield、没取回来的，自动接着等（不用进那一页）。
+    func resumeAll() {
+        UNUserNotificationCenter.current().delegate = Notifier.shared
+        for kind in ReelKind.allCases where models[kind] == nil && ReelModel.hasPendingJobs(kind) {
+            model(for: kind).restoreDraft()
+        }
+    }
+
+    /// 第一次生成时问一下能不能发通知。
+    static func askNotifications() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    /// 做好了 / 没做出来：发一条系统通知。
+    static func notify(_ title: String, _ body: String) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+    }
+}
+
+/// App 开着的时候通知也照样弹出来。
+final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
+    static let shared = Notifier()
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .sound])
     }
 }
 

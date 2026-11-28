@@ -304,6 +304,13 @@ final class ReelModel {
         var libraryID: UUID?
     }
 
+    /// 草稿里有已经交给 Higgsfield、还没取回结果的段。
+    nonisolated static func hasPendingJobs(_ kind: ReelKind) -> Bool {
+        let url = draftFolder(kind).appendingPathComponent("draft.json")
+        guard let data = try? Data(contentsOf: url), let d = try? JSONDecoder().decode(Draft.self, from: data) else { return false }
+        return d.segments.contains { $0.statusURL != nil && $0.clip == nil && $0.status != "failed" }
+    }
+
     nonisolated static func hasDraft(_ kind: ReelKind) -> Bool {
         let url = draftFolder(kind).appendingPathComponent("draft.json")
         guard let data = try? Data(contentsOf: url), let d = try? JSONDecoder().decode(Draft.self, from: data) else { return false }
@@ -835,6 +842,7 @@ final class ReelModel {
 
     func start() {
         guard ready else { return }
+        ReelCenter.askNotifications()
         error = nil
         output = nil
         libraryID = nil
@@ -862,7 +870,10 @@ final class ReelModel {
         case .masterShot: detail = director.title + " · " + hfModel.title
         default: detail = hfModel.title + (isSingle ? "" : " · \(keptCount) 段")
         }
+        let first = libraryID == nil
         libraryID = await ReelLibrary.shared.add(video: video, kind: kind, detail: detail, replacing: libraryID)
+        // 剪辑后重新拼的不再通知。
+        if first { ReelCenter.notify("\(kind.title)做好了", detail + "，在后台任务里看") }
     }
 
     /// 剪辑：去掉这一段 / 用回这一段，马上重新拼。
@@ -1029,7 +1040,10 @@ final class ReelModel {
                 self.selectedSegment = nil
             } catch is CancellationError {
             } catch {
-                if !Task.isCancelled { self.fail([0], error) }
+                if !Task.isCancelled {
+                    self.fail([0], error)
+                    ReelCenter.notify("\(self.kind.title)没生成出来", error.localizedDescription)
+                }
             }
             self.running = false
         }
@@ -1161,6 +1175,9 @@ final class ReelModel {
         error = failed.isEmpty ? nil : error
         guard !clips.isEmpty else {
             output = nil
+            if !segments.isEmpty, segments.allSatisfy({ $0.status == .failed || $0.excluded }) {
+                ReelCenter.notify("\(kind.title)没生成出来", segments.first?.error ?? "可以重新生成")
+            }
             return
         }
         stitching = true

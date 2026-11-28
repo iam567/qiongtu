@@ -15,6 +15,8 @@ struct XiuTuApp: App {
             }
             .preferredColorScheme(.dark)
             .tint(Theme.accent)
+            // 上次交给 Higgsfield、还没取回来的视频：一打开就接着等，做好了发通知。
+            .task { ReelCenter.shared.resumeAll() }
         }
         .commands { MacCommands() }
     }
@@ -245,6 +247,8 @@ struct HomeView: View {
                 }
                 .buttonStyle(.plain)
 
+                BackgroundTasksBar(action: startReelTasks)
+
                 // 其他功能入口都排在"开始编辑"下面。
                 ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 10) {
@@ -259,9 +263,6 @@ struct HomeView: View {
                         .foregroundStyle(Theme.dim)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.top, 8)
-                    featureButton(symbol: "tray.full", title: "任务和作品",
-                                  subtitle: ReelCenter.shared.running.isEmpty ? "\(ReelLibrary.shared.items.count) 条视频" : "\(ReelCenter.shared.running.count) 个正在生成",
-                                  action: startReelTasks)
                     ForEach(ReelKind.Group.allCases) { group in
                         Text(group.title)
                             .font(.system(size: 12, weight: .semibold))

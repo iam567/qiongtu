@@ -1,7 +1,7 @@
 import Photos
 import SwiftUI
 
-/// AI Reels 的任务和作品：后台正在生成的，和生成好的每一条视频。
+/// AI Reels 的后台任务：后台正在生成的，和生成好的每一条视频。
 struct ReelTasksView: View {
     /// 从某一页里弹出来的（关掉回到那一页）。
     var asSheet = false
@@ -25,7 +25,7 @@ struct ReelTasksView: View {
                 }
                 .buttonStyle(.plain)
                 Spacer()
-                Text("任务和作品").font(.system(size: 16, weight: .bold))
+                Text("后台任务").font(.system(size: 16, weight: .bold))
                 Spacer()
                 Color.clear.frame(width: 44, height: 44)
             }
@@ -207,5 +207,46 @@ struct ReelWorkPlayer: View {
         } catch {
             note = "保存失败，请检查相册权限"
         }
+    }
+}
+
+/// 主页 / Mac 侧栏上的"后台任务"：几个正在生成、几条做好了，点进去看列表。
+struct BackgroundTasksBar: View {
+    var action: () -> Void
+    private let center = ReelCenter.shared
+    private let library = ReelLibrary.shared
+
+    var body: some View {
+        let running = center.running.count
+        Button(action: action) {
+            HStack(spacing: 10) {
+                ZStack {
+                    Image(systemName: "tray.full").font(.system(size: Platform.isMac ? 14 : 17, weight: .medium))
+                    if running > 0 {
+                        Circle().fill(Theme.accent).frame(width: 8, height: 8).offset(x: 9, y: -8)
+                    }
+                }
+                .frame(width: 24)
+                Text("后台任务").font(.system(size: Platform.isMac ? 13 : 15, weight: .semibold))
+                    .lineLimit(1)
+                    .layoutPriority(1)
+                Spacer(minLength: 4)
+                if running > 0 {
+                    if !Platform.isMac { ProgressView().controlSize(.small).tint(Theme.accent) }
+                    Text("\(running) 个在生成").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.accent)
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                } else {
+                    Text("\(library.items.count) 条视频").font(.system(size: 12)).foregroundStyle(Theme.dim)
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                }
+                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.dim)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .frame(height: Platform.isMac ? 38 : 50)
+            .background(Theme.chip, in: RoundedRectangle(cornerRadius: Platform.isMac ? 8 : 14, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }

@@ -471,6 +471,7 @@ struct MacStartView: View {
             }
             .buttonStyle(.plain)
             .help("打开 ⌘O")
+            BackgroundTasksBar { onPage(.reelTasks) }
             // 中间这一段放不下就在里面滚动，顶上的"打开"和底下的设置一直看得到。
             ScrollView(.vertical, showsIndicators: true) {
             VStack(alignment: .leading, spacing: 8) {
@@ -500,8 +501,6 @@ struct MacStartView: View {
             }
             .buttonStyle(.plain)
             if reelsOpen {
-            sideButton(ReelCenter.shared.running.isEmpty ? "任务和作品" : "任务和作品（\(ReelCenter.shared.running.count) 个在生成）",
-                       symbol: "tray.full") { onPage(.reelTasks) }
             ForEach(ReelKind.Group.allCases) { group in
                 Text(group.title).font(.system(size: 10)).foregroundStyle(Theme.dim.opacity(0.8))
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 10).padding(.top, 2)

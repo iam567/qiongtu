@@ -34,7 +34,7 @@ struct ReelView: View {
             (Platform.isMac ? MacTheme.canvas : Theme.bg).ignoresSafeArea()
             if Platform.isMac {
                 MacWorkbench(title: "AI Reels · \(kind.title)", onClose: onClose) {
-                    Button { showTasks = true } label: { Label("任务和作品", systemImage: "tray.full").font(.system(size: 12)) }
+                    Button { showTasks = true } label: { Label("后台任务", systemImage: "tray.full").font(.system(size: 12)) }
                         .buttonStyle(.plain)
                         .foregroundStyle(.white)
                         .padding(.trailing, 6)
@@ -96,7 +96,7 @@ struct ReelView: View {
             Button("重新开始", role: .destructive) { model.discardDraft() }
         }
         .onDisappear {
-            // 不停：生成在后台接着跑，在"任务和作品"里看。
+            // 不停：生成在后台接着跑，在"后台任务"里看。
             model.saveDraftNow()
         }
         .sheet(isPresented: $showTasks) { ReelTasksView(asSheet: true) }
