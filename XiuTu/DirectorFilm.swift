@@ -74,8 +74,9 @@ enum DirectorFilm {
             let shape = aspect == .portrait ? "vertical 9:16" : (aspect == .landscape ? "horizontal 16:9" : "square 1:1")
             var ask = """
             You are the film director \(director.style).
-            The image shows frames from a casual phone video. Re-direct it as a short film of exactly \(seconds) seconds, \(shape) format.
-            Keep the same protagonist(s) (face, hair, clothes) and the same location, but invent your own small story beat and design a completely new shot list in your signature style: composition, shot sizes, camera movement, lens, lighting, pacing and cuts between angles. Do not just copy the original framing.
+            The image shows frames from a casual phone video. Re-shoot it as \(seconds) seconds of cinema, \(shape) format.
+            Keep the same person(s) (face, hair, clothes) and the same location. This is NOT about writing a full story: just give it real cinematic shot design and a hint of feeling, the way you would film this moment — composition, shot size, camera movement, lens, lighting and pacing in your signature style, so even a few seconds feel like a moment from one of your films. Do not just copy the original framing.
+            Use \(shotRange(seconds)) shot(s).
             """
             if let cam = camera.english { ask += "\nShoot it on a \(cam)." }
             let more = extra.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -83,8 +84,8 @@ enum DirectorFilm {
             ask += """
 
             Return JSON only, no markdown:
-            {"title_zh": "片名（中文，短）", "logline_zh": "一句话故事（中文）", "shots": [{"seconds": 3, "zh": "中文一句：景别、运镜、人物在做什么", "en": "English prompt for a video model: shot size, camera move, the same person doing what, lighting and mood"}]}
-            Use 3 to 6 shots; each shot 2 to 8 seconds; the seconds must add up to \(seconds).
+            {"idea_zh": "一句中文：这段镜头想要的感觉（不要编故事）", "shots": [{"seconds": 3, "zh": "中文一句：景别、运镜、人物在做什么", "en": "English prompt for a video model: shot size, camera move, the same person doing what, lighting and mood"}]}
+            Each shot at least 2 seconds; the seconds must add up to \(seconds).
             """
             if let text = try? await AIClient.look(endpoint, prompt: ask, jpeg: sheet), let plan = parse(text, seconds: seconds) {
                 return plan
@@ -105,14 +106,36 @@ enum DirectorFilm {
         }
         guard !shots.isEmpty else { return nil }
         fit(&shots, to: seconds)
-        return ShotPlan(title: (json["title_zh"] as? String) ?? "", logline: (json["logline_zh"] as? String) ?? "", shots: shots, fromAI: true)
+        let idea = (json["idea_zh"] as? String) ?? (json["logline_zh"] as? String) ?? ""
+        return ShotPlan(title: "", logline: idea, shots: shots, fromAI: true)
+    }
+
+    /// 片长对应几个镜头：短的就一两个，长了才多。
+    static func shotRange(_ seconds: Int) -> String {
+        switch seconds {
+        case ..<7: return "1 or 2"
+        case ..<13: return "2 or 3"
+        case ..<25: return "3 or 4"
+        default: return "4 to 6"
+        }
+    }
+
+    static func maxShots(_ seconds: Int) -> Int {
+        switch seconds {
+        case ..<7: return 2
+        case ..<13: return 3
+        case ..<25: return 4
+        default: return 6
+        }
     }
 
     /// 镜头时长加起来对上片长。
     static func fit(_ shots: inout [ShotPlan.Shot], to seconds: Int) {
         guard !shots.isEmpty else { return }
-        // 片长太短放不下这么多镜头（每个至少 2 秒）：去掉后面的。
-        while shots.count > 1, shots.count * 2 > seconds { shots.removeLast() }
+        // 片长短就少几个镜头（每个至少 2 秒）：去掉后面的，留下最后的收尾镜头。
+        while shots.count > 1, shots.count * 2 > seconds || shots.count > maxShots(seconds) {
+            shots.remove(at: max(0, shots.count - 2))
+        }
         var diff = seconds - shots.reduce(0) { $0 + $1.seconds }
         var i = 0
         while diff != 0, i < 200 {
@@ -132,11 +155,16 @@ enum DirectorFilm {
             ("过肩或侧面中景：换一个角度看人物和环境", "Over-the-shoulder or profile medium shot from a new angle, showing the person and the place"),
             ("收尾：拉远或升起，人物留在画面里", "Final shot: the camera pulls back or rises, leaving the person in the wide frame"),
         ]
-        let n = min(base.count, max(3, seconds / 4))
-        var shots = base.prefix(n - 1).map { ShotPlan.Shot(seconds: 3, zh: $0.0, en: $0.1) }
-        shots.append(ShotPlan.Shot(seconds: 3, zh: base[base.count - 1].0, en: base[base.count - 1].1))
+        let n = min(base.count, maxShots(seconds))
+        var shots: [ShotPlan.Shot]
+        if n == 1 {
+            shots = [ShotPlan.Shot(seconds: seconds, zh: "一个镜头：从环境缓缓推近到人物，最后停在脸上", en: "One continuous shot: slowly push in from the place to the same person, ending on their face")]
+        } else {
+            shots = base.prefix(n - 1).map { ShotPlan.Shot(seconds: 3, zh: $0.0, en: $0.1) }
+            shots.append(ShotPlan.Shot(seconds: 3, zh: base[base.count - 1].0, en: base[base.count - 1].1))
+        }
         fit(&shots, to: seconds)
-        return ShotPlan(title: "\(director.title)式短片", logline: "按\(director.title)的拍法重新拍这一段", shots: shots, fromAI: false)
+        return ShotPlan(title: "", logline: "按\(director.title)的拍法重新拍这一段", shots: shots, fromAI: false)
     }
 
     // MARK: 拍
@@ -166,7 +194,7 @@ enum DirectorFilm {
         let picked = shots.map { plan.shots[$0] }
         let total = picked.reduce(0) { $0 + $1.seconds }
         let keep = "Keep exactly the same person (face, hair, body, clothes) and the same location as the reference images. Realistic, cinematic, no added film grain, no text, captions or watermarks."
-        var style = "A short film directed by \(director.style)."
+        var style = "A cinematic moment directed by \(director.style)."
         if let cam = camera.english { style += " Shot on a \(cam)." }
         if model.id == "kling-video/o3/image-reference" {
             b["prompt"] = String((style + " " + keep).prefix(2400))
@@ -174,7 +202,7 @@ enum DirectorFilm {
             b["shot_type"] = "customize"
             b["multi_prompt"] = picked.map { ["prompt": String($0.en.prefix(500)), "duration": $0.seconds] as [String: Any] }
         } else {
-            var t = style + " \(picked.count) shots with hard cuts between them, each a new camera angle:"
+            var t = picked.count == 1 ? style + " One shot:" : style + " \(picked.count) shots with hard cuts between them, each a new camera angle:"
             var at = 0
             for (n, s) in picked.enumerated() {
                 t += "\nShot \(n + 1) (\(at)–\(at + s.seconds)s): \(s.en)"

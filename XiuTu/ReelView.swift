@@ -582,18 +582,13 @@ struct ReelView: View {
                 if model.planning {
                     HStack(spacing: 10) {
                         ProgressView().tint(.white)
-                        Text("\(model.director.title)在看你的素材、写分镜…").font(.system(size: 13))
+                        Text("\(model.director.title)在看你的素材、设计镜头…").font(.system(size: 13))
                     }
                     .padding(.vertical, 6)
                 } else if let plan = model.shotPlan {
-                    if !plan.title.isEmpty {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("《\(plan.title)》").font(.system(size: 14, weight: .semibold))
-                            if !plan.logline.isEmpty {
-                                Text(plan.logline).font(.system(size: 12)).foregroundStyle(Color.white.opacity(0.75))
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
+                    if !plan.logline.isEmpty {
+                        Text(plan.logline).font(.system(size: 13, weight: .medium)).foregroundStyle(Color.white.opacity(0.85))
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     ForEach(Array(plan.shots.enumerated()), id: \.element.id) { index, shot in
                         HStack(alignment: .top, spacing: 10) {

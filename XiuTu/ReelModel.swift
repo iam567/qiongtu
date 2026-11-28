@@ -273,8 +273,8 @@ final class ReelModel {
         self.id = id
         folder = Self.draftRoot(kind).appendingPathComponent(id.uuidString, isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        // 名师镜头拍成短片：默认 15 秒。
-        if kind == .masterShot { seconds = 15 }
+        // 名师镜头：默认 5 秒，有镜头感就行，不用长。
+        if kind == .masterShot { seconds = 5 }
     }
 
     // MARK: 草稿
@@ -602,7 +602,7 @@ final class ReelModel {
     /// 滑动条能选几秒：改视频时是"截取前几秒"，其余是成片（每段）多长。
     var secondsRange: ClosedRange<Int> {
         let m = hfModel
-        if isFilm { return 5...60 }
+        if isFilm { return 4...60 }
         if trimsSource {
             let top = min(m.maxInput, Int((videoLength ?? Double(m.maxInput)).rounded(.down)))
             return m.minInput...max(m.minInput, top)
@@ -1072,7 +1072,7 @@ final class ReelModel {
     private func archive(_ video: URL) async {
         let detail: String
         switch kind {
-        case .masterShot: detail = director.title + (isFilm ? " · " + (shotPlan?.title ?? "短片") : " · " + hfModel.title)
+        case .masterShot: detail = director.title + (isFilm ? " · \(shotPlan?.shots.count ?? 1) 个镜头" : " · 只调影调")
         default: detail = hfModel.title + (isSingle ? "" : " · \(keptCount) 段")
         }
         let first = libraryID == nil
