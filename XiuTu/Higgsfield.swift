@@ -150,6 +150,21 @@ struct HFModel: Identifiable, Equatable {
                 capability: .videoEdit, videosField: nil, maxImages: 30, maxVideos: 0,
                 sourceField: "video_url", minInput: 4, maxInput: 30, extra: ["resolution": "1080p", "generate_audio": false]),
 
+        // 名师镜头也能用的参考类：原视频当参考，成片时长随便设（不再跟着原视频）。
+        HFModel(id: "bytedance/seedance-2.5/reference-to-video", title: "Seedance 2.5 参考（可设时长）", note: "原视频当参考，4–30 秒",
+                capability: .videoEdit, maxImages: 30, maxVideos: 10, maxSeconds: 30, aspects: six,
+                extra: ["resolution": "1080p", "generate_audio": false]),
+        HFModel(id: "alibaba/wan-3.0/reference-to-video", title: "Wan 3.0 参考（可设时长）", note: "原视频当参考，2–30 秒",
+                capability: .videoEdit, maxImages: 10, maxVideos: 5, minSeconds: 2, maxSeconds: 30, aspects: six,
+                extra: ["resolution": "1080p", "generate_audio": false]),
+        HFModel(id: "sand/magi-2/reference-to-video", title: "Magi 2 参考（可设时长）", note: "原视频当参考；参考字段未经文档核对",
+                capability: .videoEdit, minSeconds: 2, maxSeconds: 30, aspects: three, extra: ["resolution": "1080p", "generate_audio": false]),
+        HFModel(id: "minimax/h3/reference-to-video", title: "MiniMax H3 参考（可设时长）", note: "原视频当参考，5–15 秒，2K",
+                capability: .videoEdit, minSeconds: 5, aspects: six, extra: ["resolution": "2K"]),
+        HFModel(id: "kling-video/o3/video-reference", title: "Kling O3 视频参考（可设时长）", note: "原视频当参考，3–10 秒",
+                capability: .videoEdit, maxImages: 4, maxVideos: 1, needsVideo: true, minSeconds: 3, maxSeconds: 10,
+                aspects: three, extra: ["mode": "pro"]),
+
         // 文字生成
         HFModel(id: "bytedance/seedance-2.5/text-to-video", title: "Seedance 2.5", note: "最长 30 秒",
                 capability: .text, maxSeconds: 30, aspects: six, extra: ["resolution": "1080p", "generate_audio": false]),

@@ -31,7 +31,7 @@ final class MacSession {
     /// 菜单栏里点了漫画人生 / 满意脸型。
     var page: Page?
 
-    enum Page: Equatable { case manga, faces, batch(UUID?), outfits, reel(ReelKind) }
+    enum Page: Equatable { case manga, faces, batch(UUID?), outfits, reel(ReelKind), reelTasks }
 
     private init() {}
 }
@@ -51,6 +51,7 @@ struct MacRootView: View {
         case batch(UUID?, id: UUID)
         case outfits(id: UUID)
         case reel(ReelKind, id: UUID)
+        case reelTasks
         case draft
 
         var isEditing: Bool {
@@ -205,6 +206,8 @@ struct MacRootView: View {
             BatchStyleView(outfits: true, onClose: close).id(id)
         case .reel(let kind, let id):
             ReelView(kind: kind, onClose: close).id(id)
+        case .reelTasks:
+            ReelTasksView(onOpen: { screen = .reel($0, id: UUID()) }, onClose: close)
         case .draft:
             EditorView(assetID: "", restoreDraft: true, initialTool: nil) { close() }
         }
@@ -222,6 +225,7 @@ struct MacRootView: View {
         case .batch(let style): screen = .batch(style, id: UUID())
         case .outfits: screen = .outfits(id: UUID())
         case .reel(let kind): screen = .reel(kind, id: UUID())
+        case .reelTasks: screen = .reelTasks
         }
     }
 
@@ -496,6 +500,8 @@ struct MacStartView: View {
             }
             .buttonStyle(.plain)
             if reelsOpen {
+            sideButton(ReelCenter.shared.running.isEmpty ? "任务和作品" : "任务和作品（\(ReelCenter.shared.running.count) 个在生成）",
+                       symbol: "tray.full") { onPage(.reelTasks) }
             ForEach(ReelKind.Group.allCases) { group in
                 Text(group.title).font(.system(size: 10)).foregroundStyle(Theme.dim.opacity(0.8))
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 10).padding(.top, 2)

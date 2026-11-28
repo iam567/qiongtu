@@ -128,8 +128,11 @@ enum CinemaCamera: String, CaseIterable, Identifiable {
 }
 
 enum MasterShot {
-    static func prompt(_ director: ShotDirector, camera: CinemaCamera, extra: String) -> String {
-        var text = "Re-shoot this phone video as if it were filmed by \(director.style)."
+    /// asReference = 用参考类模型：原视频只当参考（能改成任意时长），要照着它重新拍一遍。
+    static func prompt(_ director: ShotDirector, camera: CinemaCamera, extra: String, asReference: Bool = false) -> String {
+        var text = asReference
+            ? "Recreate the reference video as a new, longer or shorter cinematic shot with the same people, actions and place, as if it were filmed by \(director.style)."
+            : "Re-shoot this phone video as if it were filmed by \(director.style)."
         if let cam = camera.english { text += " Use a \(cam)." }
         text += " Keep exactly the same people (faces, hair, body and clothing), the same actions and their timing, and the same place; do not add or remove people or objects."
         text += " Change only the cinematography: lighting, color grade, lens character and depth of field, stabilized and intentional camera feel, and refined composition. Remove the phone-video look (over-sharpening, HDR, digital noise and jitter)."

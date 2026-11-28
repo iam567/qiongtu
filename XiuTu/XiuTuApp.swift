@@ -31,6 +31,7 @@ enum Route: Hashable {
     case batch(UUID?)
     case outfits
     case reel(ReelKind)
+    case reelTasks
     case rawPicker
     case editorFile(URL)
     case history
@@ -55,6 +56,7 @@ struct RootView: View {
                      startBatch: { path.append(.batch(nil)) },
                      startOutfits: { path.append(.outfits) },
                      startReel: { path.append(.reel($0)) },
+                     startReelTasks: { path.append(.reelTasks) },
                      startRaw: { path.append(.rawPicker) },
                      startHistory: { path.append(.history) },
                      startFavorite: { path.append(.favoriteFace) },
@@ -96,6 +98,8 @@ struct RootView: View {
                         BatchStyleView(outfits: true) { if !path.isEmpty { path.removeLast() } }
                     case .reel(let kind):
                         ReelView(kind: kind) { if !path.isEmpty { path.removeLast() } }
+                    case .reelTasks:
+                        ReelTasksView(onOpen: { path.append(.reel($0)) }, onClose: { if !path.isEmpty { path.removeLast() } })
                     case .rawPicker:
                         RawPickerView(onEdit: { url in path.append(.editorFile(url)) }, onClose: { path.removeAll() })
                     case .editorFile(let url):
@@ -168,6 +172,7 @@ struct HomeView: View {
     var startBatch: () -> Void = {}
     var startOutfits: () -> Void = {}
     var startReel: (ReelKind) -> Void = { _ in }
+    var startReelTasks: () -> Void = {}
     var startRaw: () -> Void = {}
     var startHistory: () -> Void = {}
     var startFavorite: () -> Void = {}
@@ -254,6 +259,9 @@ struct HomeView: View {
                         .foregroundStyle(Theme.dim)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.top, 8)
+                    featureButton(symbol: "tray.full", title: "任务和作品",
+                                  subtitle: ReelCenter.shared.running.isEmpty ? "\(ReelLibrary.shared.items.count) 条视频" : "\(ReelCenter.shared.running.count) 个正在生成",
+                                  action: startReelTasks)
                     ForEach(ReelKind.Group.allCases) { group in
                         Text(group.title)
                             .font(.system(size: 12, weight: .semibold))

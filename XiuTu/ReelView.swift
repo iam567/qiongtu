@@ -16,6 +16,7 @@ struct ReelView: View {
     @State private var pickedVideos: [PhotosPickerItem] = []
     @FocusState private var typing: Bool
     @State private var askDraft = false
+    @State private var showTasks = false
     @State private var dropTarget: UUID?
     @State private var showSettings = false
     @State private var toast: String?
@@ -24,7 +25,8 @@ struct ReelView: View {
     init(kind: ReelKind, onClose: @escaping () -> Void) {
         self.kind = kind
         self.onClose = onClose
-        _model = State(initialValue: ReelModel(kind: kind))
+        // 同一种做法用同一个任务：离开页面接着在后台跑，回来接着看。
+        _model = State(initialValue: ReelCenter.shared.model(for: kind))
     }
 
     var body: some View {
@@ -32,6 +34,10 @@ struct ReelView: View {
             (Platform.isMac ? MacTheme.canvas : Theme.bg).ignoresSafeArea()
             if Platform.isMac {
                 MacWorkbench(title: "AI Reels · \(kind.title)", onClose: onClose) {
+                    Button { showTasks = true } label: { Label("任务和作品", systemImage: "tray.full").font(.system(size: 12)) }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.white)
+                        .padding(.trailing, 6)
                     if model.output != nil {
                         Button { pickingFolder = true } label: { Text("导出视频").macProminent() }
                             .buttonStyle(.plain)
@@ -90,9 +96,10 @@ struct ReelView: View {
             Button("重新开始", role: .destructive) { model.discardDraft() }
         }
         .onDisappear {
-            model.stop()
+            // 不停：生成在后台接着跑，在"任务和作品"里看。
             model.saveDraftNow()
         }
+        .sheet(isPresented: $showTasks) { ReelTasksView(asSheet: true) }
         .sheet(isPresented: $showSettings) { NavigationStack { HiggsfieldSettingsView() }.preferredColorScheme(.dark) }
         .background {
             Color.clear.imageSource(isPresented: $picking, limit: kind.maxPhotos) { loaders in
@@ -148,6 +155,13 @@ struct ReelView: View {
         .onAppear {
             let env = ProcessInfo.processInfo.environment
             if let t = env["XIUTU_REEL_TEXT"] { model.text = t }
+            if env["XIUTU_REEL_LEAVE"] != nil {
+                // 调试：开始生成后离开页面，去任务列表看后台进度。
+                DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                    onClose()
+                    MacSession.shared.page = .reelTasks
+                }
+            }
             if let v = env["XIUTU_REEL_VIDEO"] { model.addVideos([URL(fileURLWithPath: v)]) }
             if env["XIUTU_AUTORUN"] != nil, kind == .text || (kind == .masterShot && env["XIUTU_REEL_VIDEO"] != nil) {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { model.start() }
@@ -179,6 +193,9 @@ struct ReelView: View {
             Spacer()
             Text(kind.title).font(.system(size: 16, weight: .bold))
             Spacer()
+            Button { showTasks = true } label: {
+                Image(systemName: "tray.full").font(.system(size: 17, weight: .medium)).frame(width: 40, height: 44)
+            }
             Button {
                 Task { show(await model.saveToPhotos() ? "已保存到相册" : "保存失败，请检查相册权限") }
             } label: {
@@ -270,18 +287,15 @@ struct ReelView: View {
                     .disabled(model.running)
             }
             // 改视频时长度、画幅跟着原视频，不用选。
+            // 改视频时画幅跟着原视频，不用选。
             if model.capability != .videoEdit {
                 ReelSection(title: "画幅") {
                     ReelSegmented(options: ReelAspect.allCases.map { .init(value: $0, title: $0.title) }, selection: model.aspect) { model.aspect = $0 }
                 }
                 .disabled(model.running)
-                if !model.secondChoices.isEmpty {
-                    ReelSection(title: model.isSingle ? "时长" : "每段时长") {
-                        ReelSegmented(options: model.secondChoices.map { .init(value: $0, title: "\($0) 秒", detail: ReelModel.money(model.secondEstimates[$0])) },
-                                      selection: model.seconds) { model.seconds = $0 }
-                    }
-                    .disabled(model.running)
-                }
+            }
+            if model.capability != .videoEdit || model.videoLength != nil || !model.trimsSource {
+                durationSlider
             }
             if let options = model.hfModel.resolutionOptions {
                 ReelSection(title: "清晰度") {
@@ -300,6 +314,32 @@ struct ReelView: View {
         .padding(.vertical, 14)
         .onAppear { clampSeconds() }
         .onChange(of: hf.modelID(model.capability)) { clampSeconds() }
+        .onChange(of: model.videoLength) { clampSeconds() }
+    }
+
+    /// 时长滑动条：想要几秒就几秒；改视频时是截取原视频的前几秒。
+    private var durationSlider: some View {
+        let range = model.secondsRange
+        let title = model.trimsSource ? "截取原视频" : (model.isSingle ? "时长" : "每段时长")
+        let price = ReelModel.money(model.estimate)
+        return ReelSection(title: title, trailing: price) {
+            HStack(spacing: 12) {
+                Text("\(model.seconds) 秒")
+                    .font(.system(size: 15, weight: .semibold))
+                    .monospacedDigit()
+                    .frame(width: 52, alignment: .leading)
+                if range.lowerBound < range.upperBound {
+                    Slider(value: Binding(get: { Double(model.seconds) }, set: { model.seconds = Int($0.rounded()) }),
+                           in: Double(range.lowerBound)...Double(range.upperBound), step: 1)
+                        .tint(Theme.accent)
+                    Text("\(range.upperBound)").font(.system(size: 11)).monospacedDigit().foregroundStyle(Theme.dim)
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 42)
+            .background(Theme.chip, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        }
+        .disabled(model.running)
     }
 
     private var mediaCount: String? {
@@ -334,10 +374,7 @@ struct ReelView: View {
         }
     }
 
-    private func clampSeconds() {
-        let choices = model.secondChoices
-        if !choices.contains(model.seconds) { model.seconds = choices.contains(5) ? 5 : (choices.first ?? 5) }
-    }
+    private func clampSeconds() { model.clampSeconds() }
 
     private var modelRow: some View {
         HStack(spacing: 8) {

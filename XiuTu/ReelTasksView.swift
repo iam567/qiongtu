@@ -1,0 +1,211 @@
+import Photos
+import SwiftUI
+
+/// AI Reels 的任务和作品：后台正在生成的，和生成好的每一条视频。
+struct ReelTasksView: View {
+    /// 从某一页里弹出来的（关掉回到那一页）。
+    var asSheet = false
+    /// 点正在生成的任务：打开那一页（主页 / Mac 起始页进来时有）。
+    var onOpen: ((ReelKind) -> Void)?
+    var onClose: (() -> Void)?
+
+    @Environment(\.dismiss) private var dismiss
+    private let center = ReelCenter.shared
+    private let library = ReelLibrary.shared
+    @State private var playing: ReelWork?
+    @State private var confirmDelete: ReelWork?
+
+    private let columns = [GridItem(.adaptive(minimum: Platform.isMac ? 170 : 150), spacing: 12)]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button { close() } label: {
+                    Image(systemName: asSheet ? "xmark" : "chevron.left").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                Spacer()
+                Text("任务和作品").font(.system(size: 16, weight: .bold))
+                Spacer()
+                Color.clear.frame(width: 44, height: 44)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 8)
+            .padding(.top, Platform.isMac && !asSheet ? 28 : 0)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    let running = center.running
+                    if !running.isEmpty {
+                        ReelSection(title: "正在生成", trailing: "\(running.count)") {
+                            VStack(spacing: 8) {
+                                ForEach(running, id: \.kind) { model in runningRow(model) }
+                            }
+                        }
+                    }
+                    ReelSection(title: "作品", trailing: library.items.isEmpty ? nil : "\(library.items.count) 条") {
+                        if library.items.isEmpty {
+                            VStack(spacing: 10) {
+                                Image(systemName: "film.stack").font(.system(size: 40, weight: .light))
+                                Text("还没有生成好的视频").font(.system(size: 13))
+                            }
+                            .foregroundStyle(Theme.dim)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 50)
+                        } else {
+                            LazyVGrid(columns: columns, spacing: 12) {
+                                ForEach(library.items) { item in workCard(item) }
+                            }
+                        }
+                    }
+                }
+                .padding(16)
+            }
+        }
+        .background((Platform.isMac ? MacTheme.canvas : Theme.bg).ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .navigationBarBackButtonHidden(true)
+        .sheet(item: $playing) { item in ReelWorkPlayer(item: item) }
+        .confirmationDialog("删除这条视频？删了就找不回来了。", isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }),
+                            titleVisibility: .visible) {
+            Button("删除", role: .destructive) {
+                if let item = confirmDelete { library.remove(item) }
+                confirmDelete = nil
+            }
+            Button("取消", role: .cancel) { confirmDelete = nil }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func close() {
+        if asSheet { dismiss() } else { onClose?() }
+    }
+
+    private func runningRow(_ model: ReelModel) -> some View {
+        Button {
+            if let onOpen { onOpen(model.kind) } else { dismiss() }
+        } label: {
+            HStack(spacing: 12) {
+                ZStack {
+                    if let image = model.photos.first?.preview ?? model.videos.first?.preview {
+                        Image(uiImage: image).resizable().scaledToFill()
+                    } else {
+                        Theme.chip
+                        Image(systemName: model.kind.symbol).foregroundStyle(Theme.dim)
+                    }
+                }
+                .frame(width: 52, height: 52)
+                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(model.kind.title).font(.system(size: 14, weight: .semibold))
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        let s = max(0, Int(context.date.timeIntervalSince(model.started)))
+                        Text(model.stitching ? "正在拼接…" : "已完成 \(model.doneCount)/\(max(model.segments.count, 1)) 段 · \(s / 60):\(String(format: "%02d", s % 60))")
+                            .font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.dim)
+                    }
+                    ProgressView(value: Double(model.doneCount), total: Double(max(model.segments.count, 1))).tint(Theme.accent)
+                }
+                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.dim)
+            }
+            .foregroundStyle(.white)
+            .padding(10)
+            .background(Theme.chip, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func workCard(_ item: ReelWork) -> some View {
+        Button { playing = item } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                ZStack(alignment: .bottomTrailing) {
+                    if let image = library.thumbnail(item) {
+                        Image(uiImage: image).resizable().scaledToFill()
+                    } else {
+                        Theme.chip
+                    }
+                    Text(duration(item.seconds))
+                        .font(.system(size: 10, weight: .semibold)).monospacedDigit()
+                        .padding(.horizontal, 6).padding(.vertical, 3)
+                        .background(Color.black.opacity(0.6), in: Capsule())
+                        .padding(6)
+                }
+                .frame(height: Platform.isMac ? 120 : 110)
+                .frame(maxWidth: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay { Image(systemName: "play.circle.fill").font(.system(size: 28)).foregroundStyle(.white.opacity(0.85)) }
+                Text(item.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                Text(item.detail).font(.system(size: 11)).foregroundStyle(Theme.dim).lineLimit(1)
+                Text(item.date, format: .dateTime.month().day().hour().minute()).font(.system(size: 10)).foregroundStyle(Theme.dim)
+            }
+            .foregroundStyle(.white)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu { Button("删除", role: .destructive) { confirmDelete = item } }
+    }
+
+    private func duration(_ s: Double) -> String {
+        let n = Int(s.rounded())
+        return "\(n / 60):\(String(format: "%02d", n % 60))"
+    }
+}
+
+/// 播放一条作品：保存到相册（手机）/ 导出（Mac）。
+struct ReelWorkPlayer: View {
+    let item: ReelWork
+    @Environment(\.dismiss) private var dismiss
+    @State private var pickingFolder = false
+    @State private var note: String?
+
+    var body: some View {
+        VStack(spacing: 14) {
+            HStack {
+                Text(item.title).font(.system(size: 15, weight: .bold))
+                Text(item.detail).font(.system(size: 12)).foregroundStyle(Theme.dim).lineLimit(1)
+                Spacer()
+                Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 15, weight: .semibold)).frame(width: 36, height: 36) }
+                    .buttonStyle(.plain)
+            }
+            LoopingPlayer(url: ReelLibrary.shared.url(item))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            if let note { Text(note).font(.system(size: 13)).foregroundStyle(Theme.accent) }
+            Button {
+                if Platform.isMac { pickingFolder = true } else { Task { await save() } }
+            } label: {
+                Text(Platform.isMac ? "导出视频" : "保存到相册")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(.black)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(Theme.accent, in: Theme.buttonShape)
+            }
+            .buttonStyle(.plain)
+        }
+        .foregroundStyle(.white)
+        .padding(16)
+        .frame(minWidth: Platform.isMac ? 520 : nil, minHeight: Platform.isMac ? 620 : nil)
+        .background(Theme.bg.ignoresSafeArea())
+        .preferredColorScheme(.dark)
+        .fileImporter(isPresented: $pickingFolder, allowedContentTypes: [.folder]) { result in
+            guard case .success(let folder) = result else { return }
+            _ = folder.startAccessingSecurityScopedResource()
+            defer { folder.stopAccessingSecurityScopedResource() }
+            let f = DateFormatter()
+            f.dateFormat = "MMdd-HHmm"
+            let dest = folder.appendingPathComponent("\(item.title) \(f.string(from: item.date)).mp4")
+            try? FileManager.default.removeItem(at: dest)
+            note = (try? FileManager.default.copyItem(at: ReelLibrary.shared.url(item), to: dest)) != nil ? "已导出" : "导出失败"
+        }
+    }
+
+    private func save() async {
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetCreationRequest.forAsset().addResource(with: .video, fileURL: ReelLibrary.shared.url(item), options: nil)
+            }
+            note = "已保存到相册"
+        } catch {
+            note = "保存失败，请检查相册权限"
+        }
+    }
+}
