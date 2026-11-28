@@ -52,11 +52,12 @@ struct MacRootView: View {
         case outfits(id: UUID)
         case reel(ReelKind, id: UUID)
         case reelTasks
+        case reelJob(UUID)
         case draft
 
         var isEditing: Bool {
             switch self {
-            case .editor, .stitch, .raw, .cover, .studio, .manga, .batch, .outfits, .reel, .draft: return true
+            case .editor, .stitch, .raw, .cover, .studio, .manga, .batch, .outfits, .reel, .reelJob, .draft: return true
             default: return false
             }
         }
@@ -207,7 +208,11 @@ struct MacRootView: View {
         case .reel(let kind, let id):
             ReelView(kind: kind, onClose: close).id(id)
         case .reelTasks:
-            ReelTasksView(onOpen: { screen = .reel($0, id: UUID()) }, onClose: close)
+            ReelTasksView(onOpenJob: { screen = .reelJob($0.id) }, onClose: close)
+        case .reelJob(let id):
+            if let job = ReelCenter.shared.job(id) {
+                ReelView(kind: job.kind, job: job, onClose: { screen = .reelTasks }).id(id)
+            }
         case .draft:
             EditorView(assetID: "", restoreDraft: true, initialTool: nil) { close() }
         }

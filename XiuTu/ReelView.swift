@@ -22,11 +22,23 @@ struct ReelView: View {
     @State private var toast: String?
     private let hf = HFSettings.shared
 
-    init(kind: ReelKind, onClose: @escaping () -> Void) {
+    /// job = 从后台任务里打开的某一条；不给就是这一页正在编辑的新的一条。
+    init(kind: ReelKind, job: ReelModel? = nil, onClose: @escaping () -> Void) {
         self.kind = kind
         self.onClose = onClose
-        // 同一种做法用同一个任务：离开页面接着在后台跑，回来接着看。
-        _model = State(initialValue: ReelCenter.shared.model(for: kind))
+        _model = State(initialValue: job ?? ReelCenter.shared.editingModel(for: kind))
+        _isJob = State(initialValue: job != nil)
+    }
+
+    /// 看的是后台任务里的一条（点生成就在这条上重来，不另开新的）。
+    @State private var isJob: Bool
+
+    /// 点生成：交给后台，页面换成新的一条接着做。
+    private func generate() {
+        model.start()
+        guard !isJob, model.running else { return }
+        model = ReelCenter.shared.submit(model)
+        show("已放进后台任务，可以接着做下一条")
     }
 
     var body: some View {
@@ -79,7 +91,7 @@ struct ReelView: View {
         .navigationBarBackButtonHidden(true)
         .onAppear {
             guard !model.draftReady else { return }
-            if ReelModel.hasDraft(kind) {
+            if model.hasSavedDraft {
                 #if DEBUG
                 let env = ProcessInfo.processInfo.environment
                 if env["XIUTU_REEL_RESTORE"] != nil { return model.restoreDraft() }
@@ -99,7 +111,12 @@ struct ReelView: View {
             // 不停：生成在后台接着跑，在"后台任务"里看。
             model.saveDraftNow()
         }
-        .sheet(isPresented: $showTasks) { ReelTasksView(asSheet: true) }
+        .sheet(isPresented: $showTasks) {
+            ReelTasksView(asSheet: true, onOpenJob: { job in
+                model = job
+                isJob = true
+            })
+        }
         .sheet(isPresented: $showSettings) { NavigationStack { HiggsfieldSettingsView() }.preferredColorScheme(.dark) }
         .background {
             Color.clear.imageSource(isPresented: $picking, limit: kind.maxPhotos) { loaders in
@@ -147,7 +164,14 @@ struct ReelView: View {
             #if DEBUG
             if let m = ProcessInfo.processInfo.environment["XIUTU_REEL_MOTION"].flatMap(ReelMotion.init(rawValue:)) { model.motion = m }
             if ProcessInfo.processInfo.environment["XIUTU_AUTORUN"] != nil {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { model.start() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { generate() }
+                // 调试：交给后台后马上再做一条（测同时跑两条）。
+                if ProcessInfo.processInfo.environment["XIUTU_REEL_TWICE"] != nil {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+                        model.add(urls: files.reversed())
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { generate() }
+                    }
+                }
             }
             #endif
         }
@@ -164,7 +188,7 @@ struct ReelView: View {
             }
             if let v = env["XIUTU_REEL_VIDEO"] { model.addVideos([URL(fileURLWithPath: v)]) }
             if env["XIUTU_AUTORUN"] != nil, kind == .text || (kind == .masterShot && env["XIUTU_REEL_VIDEO"] != nil) {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { model.start() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { generate() }
             }
         }
         #endif
@@ -175,7 +199,7 @@ struct ReelView: View {
     }
 
     private var draftQuestion: String {
-        guard let date = ReelModel.draftDate(kind) else { return "上次编辑到一半，要接着编辑吗？" }
+        guard let date = model.savedDate else { return "上次编辑到一半，要接着编辑吗？" }
         let f = DateFormatter()
         f.dateFormat = "M月d日 HH:mm"
         return "\(f.string(from: date)) 编辑到一半的\(kind.title)，要接着编辑吗？"
@@ -263,6 +287,7 @@ struct ReelView: View {
 
     private var panel: some View {
         VStack(alignment: .leading, spacing: 18) {
+            backgroundBanner
             messages
             if kind != .text {
                 ReelSection(title: kind.usesVideos ? "素材" : "照片", trailing: kind == .beforeAfter ? nil : mediaCount) { media }
@@ -390,6 +415,27 @@ struct ReelView: View {
     private var mediaCount: String? {
         let n = model.photos.count + model.videos.count
         return n == 0 ? nil : (model.videos.isEmpty ? "\(model.photos.count) 张" : "\(model.photos.count) 张 · \(model.videos.count) 段视频")
+    }
+
+    /// 这一页新做的时候：后台还有几条同类的在生成，点一下去看。
+    @ViewBuilder
+    private var backgroundBanner: some View {
+        let others = ReelCenter.shared.running.filter { $0.kind == kind && $0.id != model.id }
+        if !others.isEmpty {
+            Button { showTasks = true } label: {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small).tint(Theme.accent)
+                    Text("后台还有 \(others.count) 条\(kind.title)在生成").font(.system(size: 12, weight: .medium))
+                    Spacer(minLength: 0)
+                    Text("查看").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.accent)
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12)
+                .frame(height: 36)
+                .background(Theme.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            .buttonStyle(.plain)
+        }
     }
 
     /// 顶上的提示：参数不对、跳过了哪几段、出错原因。
@@ -765,7 +811,7 @@ struct ReelView: View {
                     .buttonStyle(.plain)
                     .disabled(!model.ready)
                 }
-                Button { model.start() } label: {
+                Button { generate() } label: {
                     Text(model.isSingle ? (model.output == nil ? "生成视频" : "再生成一条")
                          : (model.segments.isEmpty ? "生成视频（\(count) 段）" : "全部重新生成"))
                         .font(.system(size: 15, weight: .bold))

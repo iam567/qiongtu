@@ -2,32 +2,80 @@ import AVFoundation
 import SwiftUI
 import UserNotifications
 
-/// AI Reels 的后台：每种做法一个正在编辑 / 生成的任务，离开页面也接着跑；回到页面接着看。
+/// AI Reels 的后台：点了生成的每一条都在这里接着跑（同一种做法可以好几条一起）；
+/// 每种做法另有一条"正在编辑"的，页面上显示它。
 @MainActor
 @Observable
 final class ReelCenter {
     static let shared = ReelCenter()
 
-    private(set) var models: [ReelKind: ReelModel] = [:]
+    /// 交给后台的（新的在前）。
+    private(set) var jobs: [ReelModel] = []
+    /// 每种做法页面上正在编辑、还没点生成的那一条。
+    private var editing: [ReelKind: ReelModel] = [:]
+    private var loaded = false
 
-    func model(for kind: ReelKind) -> ReelModel {
-        if let m = models[kind] { return m }
-        let m = ReelModel(kind: kind)
-        models[kind] = m
+    /// 进某一页时用的：上次没点生成的草稿，或者一条新的。
+    func editingModel(for kind: ReelKind) -> ReelModel {
+        loadAll()
+        if let m = editing[kind] { return m }
+        let m: ReelModel
+        if let draft = ReelModel.drafts(kind).first(where: { !$0.submitted && $0.hasContent }),
+           !jobs.contains(where: { $0.id == draft.id }) {
+            m = ReelModel(kind: kind, id: draft.id)
+        } else {
+            m = ReelModel(kind: kind)
+            m.discardDraft()
+        }
+        editing[kind] = m
         return m
     }
 
-    /// 正在生成（或拼接）的。
-    var running: [ReelModel] {
-        ReelKind.allCases.compactMap { models[$0] }.filter { $0.running || $0.stitching }
+    /// 点了生成：这条交给后台，页面换成新的一条（选好的导演、画幅、时长等沿用）。
+    func submit(_ m: ReelModel) -> ReelModel {
+        m.submitted = true
+        m.submittedAt = Date()
+        m.saveDraftNow()
+        jobs.removeAll { $0.id == m.id }
+        jobs.insert(m, at: 0)
+        let fresh = ReelModel(kind: m.kind)
+        fresh.discardDraft()
+        fresh.motion = m.motion
+        fresh.aspect = m.aspect
+        fresh.seconds = m.seconds
+        fresh.director = m.director
+        fresh.camera = m.camera
+        editing[m.kind] = fresh
+        return fresh
     }
+
+    func job(_ id: UUID) -> ReelModel? { jobs.first { $0.id == id } }
+
+    /// 正在生成（或拼接）的。
+    var running: [ReelModel] { jobs.filter { $0.running || $0.stitching } }
 
     /// App 一打开：草稿里还有交给 Higgsfield、没取回来的，自动接着等（不用进那一页）。
     func resumeAll() {
         UNUserNotificationCenter.current().delegate = Notifier.shared
-        for kind in ReelKind.allCases where models[kind] == nil && ReelModel.hasPendingJobs(kind) {
-            model(for: kind).restoreDraft()
+        loadAll()
+    }
+
+    private func loadAll() {
+        guard !loaded else { return }
+        loaded = true
+        for kind in ReelKind.allCases {
+            let drafts = ReelModel.drafts(kind)
+            // 空的草稿（开了页面什么都没放）清掉。
+            for draft in drafts where !draft.submitted && !draft.hasContent {
+                try? FileManager.default.removeItem(at: ReelModel.draftRoot(kind).appendingPathComponent(draft.id.uuidString))
+            }
+            for draft in drafts where draft.submitted && draft.pending && !jobs.contains(where: { $0.id == draft.id }) {
+                let m = ReelModel(kind: kind, id: draft.id)
+                m.restoreDraft()
+                jobs.append(m)
+            }
         }
+        jobs.sort { ($0.submittedAt ?? .distantPast) > ($1.submittedAt ?? .distantPast) }
     }
 
     /// 第一次生成时问一下能不能发通知。

@@ -5,8 +5,8 @@ import SwiftUI
 struct ReelTasksView: View {
     /// 从某一页里弹出来的（关掉回到那一页）。
     var asSheet = false
-    /// 点正在生成的任务：打开那一页（主页 / Mac 起始页进来时有）。
-    var onOpen: ((ReelKind) -> Void)?
+    /// 点某一条任务：打开那一条。
+    var onOpenJob: ((ReelModel) -> Void)?
     var onClose: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
@@ -38,7 +38,7 @@ struct ReelTasksView: View {
                     if !running.isEmpty {
                         ReelSection(title: "正在生成", trailing: "\(running.count)") {
                             VStack(spacing: 8) {
-                                ForEach(running, id: \.kind) { model in runningRow(model) }
+                                ForEach(running, id: \.id) { model in runningRow(model) }
                             }
                         }
                     }
@@ -82,7 +82,8 @@ struct ReelTasksView: View {
 
     private func runningRow(_ model: ReelModel) -> some View {
         Button {
-            if let onOpen { onOpen(model.kind) } else { dismiss() }
+            onOpenJob?(model)
+            if asSheet { dismiss() }
         } label: {
             HStack(spacing: 12) {
                 ZStack {

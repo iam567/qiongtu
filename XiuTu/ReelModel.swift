@@ -259,17 +259,24 @@ final class ReelModel {
     /// 草稿文件夹：照片、参考视频、每段视频、整条都放在这里，退出 App 也还在。
     @ObservationIgnored private let folder: URL
     @ObservationIgnored private var saveTask: Task<Void, Never>?
+    /// 每一条任务一个编号、一个草稿文件夹：同一种做法可以同时跑好几条。
+    let id: UUID
+    /// 已经点了生成、交给后台的（页面上换成新的一条接着做）。
+    var submitted = false
+    /// 什么时候交给后台的（任务列表按它排）。
+    var submittedAt: Date?
 
-    init(kind: ReelKind) {
+    init(kind: ReelKind, id: UUID = UUID()) {
         self.kind = kind
-        folder = Self.draftFolder(kind)
+        self.id = id
+        folder = Self.draftRoot(kind).appendingPathComponent(id.uuidString, isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
     // MARK: 草稿
 
-    /// 每种做法各一份草稿：Application Support/穷图/ReelDrafts/<做法>。调试接模拟接口时放临时文件夹。
-    nonisolated static func draftFolder(_ kind: ReelKind) -> URL {
+    /// 草稿：Application Support/穷图/ReelDrafts/<做法>/<任务编号>。调试接模拟接口时放临时文件夹。
+    nonisolated static func draftRoot(_ kind: ReelKind) -> URL {
         if HFSettings.mockFlag {
             return FileManager.default.temporaryDirectory.appendingPathComponent("ReelDrafts-mock/" + kind.rawValue, isDirectory: true)
         }
@@ -302,32 +309,71 @@ final class ReelModel {
         var director: String?
         var camera: String?
         var libraryID: UUID?
+        var submitted: Bool?
+        var submittedAt: Date?
     }
 
-    /// 草稿里有已经交给 Higgsfield、还没取回结果的段。
-    nonisolated static func hasPendingJobs(_ kind: ReelKind) -> Bool {
-        let url = draftFolder(kind).appendingPathComponent("draft.json")
-        guard let data = try? Data(contentsOf: url), let d = try? JSONDecoder().decode(Draft.self, from: data) else { return false }
-        return d.segments.contains { $0.statusURL != nil && $0.clip == nil && $0.status != "failed" }
+    /// 草稿文件夹里的一条任务的概况（启动时用来找后台任务和没做完的草稿）。
+    struct DraftInfo {
+        let id: UUID
+        let saved: Date
+        let submitted: Bool
+        /// 交给 Higgsfield、还没取回来的。
+        let pending: Bool
+        /// 有没有放进东西（照片、视频、文字）。
+        let hasContent: Bool
     }
 
-    nonisolated static func hasDraft(_ kind: ReelKind) -> Bool {
-        let url = draftFolder(kind).appendingPathComponent("draft.json")
-        guard let data = try? Data(contentsOf: url), let d = try? JSONDecoder().decode(Draft.self, from: data) else { return false }
+    nonisolated static func drafts(_ kind: ReelKind) -> [DraftInfo] {
+        let root = draftRoot(kind)
+        migrateLegacy(kind)
+        let dirs = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        return dirs.compactMap { dir -> DraftInfo? in
+            guard let id = UUID(uuidString: dir.lastPathComponent),
+                  let data = try? Data(contentsOf: dir.appendingPathComponent("draft.json")),
+                  let d = try? JSONDecoder().decode(Draft.self, from: data) else { return nil }
+            let pending = d.segments.contains { $0.statusURL != nil && $0.clip == nil && $0.status != "failed" }
+            return DraftInfo(id: id, saved: d.saved, submitted: d.submitted ?? (pending || d.output != nil), pending: pending,
+                             hasContent: !d.photos.isEmpty || !d.videos.isEmpty || !d.text.isEmpty)
+        }
+        .sorted { $0.saved > $1.saved }
+    }
+
+    /// 以前一种做法只有一份草稿（直接放在 <做法> 文件夹里）：搬进一个编号文件夹。
+    nonisolated private static func migrateLegacy(_ kind: ReelKind) {
+        let fm = FileManager.default
+        let root = draftRoot(kind)
+        guard fm.fileExists(atPath: root.appendingPathComponent("draft.json").path) else { return }
+        let dest = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try? fm.createDirectory(at: dest, withIntermediateDirectories: true)
+        for url in (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey])) ?? [] {
+            if UUID(uuidString: url.lastPathComponent) != nil { continue }
+            try? fm.moveItem(at: url, to: dest.appendingPathComponent(url.lastPathComponent))
+        }
+    }
+
+    /// 这一条有没有存下东西（进页面时问要不要接着编辑）。
+    var hasSavedDraft: Bool {
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent("draft.json")),
+              let d = try? JSONDecoder().decode(Draft.self, from: data) else { return false }
         return !d.photos.isEmpty || !d.videos.isEmpty || !d.text.isEmpty
     }
 
-    /// 草稿什么时候存的（问要不要接着编辑时显示）。
-    nonisolated static func draftDate(_ kind: ReelKind) -> Date? {
-        let url = draftFolder(kind).appendingPathComponent("draft.json")
-        guard let data = try? Data(contentsOf: url), let d = try? JSONDecoder().decode(Draft.self, from: data) else { return nil }
+    var savedDate: Date? {
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent("draft.json")),
+              let d = try? JSONDecoder().decode(Draft.self, from: data) else { return nil }
         return d.saved
+    }
+
+    /// 不要这一条了：整个文件夹删掉（作品库里收好的不受影响）。
+    func deleteDraftFolder() {
+        try? FileManager.default.removeItem(at: folder)
     }
 
     /// 草稿要存的东西变了没有（页面看着它，一变就存）。
     var draftSignature: String {
         let segs = segments.map { "\($0.status)\($0.clip?.lastPathComponent ?? "")\($0.excluded)\($0.statusURL ?? "")\($0.motion.rawValue)" }.joined(separator: ",")
-        return "\(photos.map(\.url.lastPathComponent))|\(videos.map(\.url.lastPathComponent))|\(text)|\(motion.rawValue)|\(aspect.rawValue)|\(seconds)|\(segs)|\(output?.lastPathComponent ?? "")|\(director.rawValue)|\(camera.rawValue)"
+        return "\(submitted)|\(photos.map(\.url.lastPathComponent))|\(videos.map(\.url.lastPathComponent))|\(text)|\(motion.rawValue)|\(aspect.rawValue)|\(seconds)|\(segs)|\(output?.lastPathComponent ?? "")|\(director.rawValue)|\(camera.rawValue)"
     }
 
     /// 进页面时已经决定了接着编辑还是重新开始（之前不存，免得把旧草稿冲掉）。
@@ -359,7 +405,8 @@ final class ReelModel {
         let d = Draft(photos: photos.map(\.url.lastPathComponent), videos: videos.map(\.url.lastPathComponent), text: text,
                       motion: motion.rawValue, aspect: aspect.rawValue, seconds: seconds, segments: segs,
                       output: output?.lastPathComponent, spent: spent, saved: Date(),
-                      director: director.rawValue, camera: camera.rawValue, libraryID: libraryID)
+                      director: director.rawValue, camera: camera.rawValue, libraryID: libraryID,
+                      submitted: submitted, submittedAt: submittedAt)
         guard let data = try? JSONEncoder().encode(d) else { return }
         try? data.write(to: folder.appendingPathComponent("draft.json"), options: .atomic)
     }
@@ -384,6 +431,8 @@ final class ReelModel {
         director = d.director.flatMap(ShotDirector.init(rawValue:)) ?? .wongKarWai
         camera = d.camera.flatMap(CinemaCamera.init(rawValue:)) ?? .auto
         libraryID = d.libraryID
+        submitted = d.submitted ?? !d.segments.isEmpty
+        submittedAt = d.submittedAt ?? d.saved
         segments = d.segments.map { s in
             var seg = Segment(first: s.first, last: s.last, motion: ReelMotion(rawValue: s.motion) ?? .auto)
             seg.firstID = photos.indices.contains(s.first) ? photos[s.first].id : nil

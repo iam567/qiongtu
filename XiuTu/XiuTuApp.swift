@@ -34,6 +34,7 @@ enum Route: Hashable {
     case outfits
     case reel(ReelKind)
     case reelTasks
+    case reelJob(UUID)
     case rawPicker
     case editorFile(URL)
     case history
@@ -101,7 +102,11 @@ struct RootView: View {
                     case .reel(let kind):
                         ReelView(kind: kind) { if !path.isEmpty { path.removeLast() } }
                     case .reelTasks:
-                        ReelTasksView(onOpen: { path.append(.reel($0)) }, onClose: { if !path.isEmpty { path.removeLast() } })
+                        ReelTasksView(onOpenJob: { path.append(.reelJob($0.id)) }, onClose: { if !path.isEmpty { path.removeLast() } })
+                    case .reelJob(let id):
+                        if let job = ReelCenter.shared.job(id) {
+                            ReelView(kind: job.kind, job: job) { if !path.isEmpty { path.removeLast() } }
+                        }
                     case .rawPicker:
                         RawPickerView(onEdit: { url in path.append(.editorFile(url)) }, onClose: { path.removeAll() })
                     case .editorFile(let url):
