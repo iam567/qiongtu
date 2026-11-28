@@ -1,5 +1,6 @@
 package com.taoo.xiutu.editor
 
+import android.graphics.Bitmap
 import android.graphics.PointF
 import android.graphics.RectF
 import androidx.compose.foundation.layout.Box
@@ -61,6 +62,9 @@ abstract class ToolSession(val model: EditorModel, val tool: Tool) {
 
     /** 画布要放大到的区域（归一化坐标）；null = 整张。 */
     open val focusRect: RectF? get() = null
+
+    /** 画布上要显示的图；null = 用编辑器的。 */
+    open val canvasImage: Bitmap? get() = null
 
     /** true = 用自己的画布（Canvas()），不用默认的缩放画布。 */
     open val customCanvas: Boolean get() = false

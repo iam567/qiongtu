@@ -69,6 +69,39 @@ object FaceFinder {
         return FaceInfo(box = RectF(p.x - w / 2, p.y - h / 2, p.x + w / 2, p.y + h / 2))
     }
 
+    /** 两个框是不是同一张脸（重叠超过小的那个的一半）。 */
+    fun same(a: RectF, b: RectF): Boolean {
+        val i = RectF()
+        if (!i.setIntersect(a, b)) return false
+        return i.width() * i.height() > min(a.width() * a.height(), b.width() * b.height()) * 0.5f
+    }
+
+    /** 几次找到的合在一起，同一张脸只留先找到的那个。 */
+    fun merge(vararg lists: List<FaceInfo>): List<FaceInfo> {
+        val out = ArrayList<FaceInfo>()
+        for (face in lists.asList().flatten()) if (out.none { same(it.box, face.box) }) out += face
+        return out
+    }
+
+    /** 真人的脸排前面（落在人像分割里），石像、画上的脸排后面；各自大的在前。 */
+    fun peopleFirst(faces: List<FaceInfo>, image: Bitmap): List<FaceInfo> {
+        val bySize = faces.sortedByDescending { it.box.width() * it.box.height() }
+        if (bySize.size < 2) return bySize
+        val mask = PersonSegmenter.maskData(Img.downscale(image, 1024)) ?: return bySize
+        fun person(b: RectF): Boolean {
+            val x0 = (b.left * mask.w).toInt().coerceIn(0, mask.w - 1)
+            val x1 = (b.right * mask.w).toInt().coerceIn(0, mask.w - 1)
+            val y0 = (b.top * mask.h).toInt().coerceIn(0, mask.h - 1)
+            val y1 = (b.bottom * mask.h).toInt().coerceIn(0, mask.h - 1)
+            var on = 0
+            var all = 0
+            for (y in y0..y1) for (x in x0..x1) { all++; if (mask[y * mask.w + x] > 128) on++ }
+            return all > 0 && on * 100 > all * 35
+        }
+        val real = bySize.filter { person(it.box) }
+        return real + bySize.filter { !person(it.box) }
+    }
+
     /** AI 说脸在这个框里：在那儿放大了量五官，量不出就只用框。 */
     fun refine(box: RectF, image: Bitmap): FaceInfo =
         search(image, listOf(grown(box, 0.8f), grown(box, 0.3f)))

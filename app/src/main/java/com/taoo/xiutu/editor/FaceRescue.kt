@@ -77,16 +77,18 @@ class FaceSearch(private val model: EditorModel) {
         val base = model.base ?: return emptyList()
         return withContext(Dispatchers.Default) {
             runCatching {
-                FaceDetector.direct(base).ifEmpty {
-                    val big = source() ?: return@ifEmpty emptyList()
-                    FaceDetector.direct(big).ifEmpty { FaceFinder.deep(big, thorough = true) }
-                }
+                val first = FaceDetector.direct(base)
+                val big = source() ?: return@runCatching first
+                // 小图上找到的可能只是大的那张（比如石像），人的小脸要在大图上、在人身上放大了才找得到。
+                val found = FaceFinder.merge(FaceDetector.direct(big), first, FaceFinder.deep(big))
+                    .ifEmpty { FaceFinder.deep(big, thorough = true) }
+                FaceFinder.peopleFirst(found, base)
             }.onFailure { it.printStackTrace() }.getOrDefault(emptyList())
         }
     }
 
     /** 找脸用的大图（最长 4096）。在后台线程调用。 */
-    private fun source(): Bitmap? {
+    fun source(): Bitmap? {
         val base = model.base ?: return null
         val proxy = model.proxy ?: return base
         val big = runCatching { EditOp.applyAll(model.photoOps, proxy) }.getOrNull() ?: return base

@@ -313,7 +313,7 @@ private fun EditorCanvas(model: EditorModel, onLayers: (() -> Unit)?) {
             s.wantsTap -> { p -> s.onTap(p) }
             else -> null
         }
-        ZoomableCanvas(model.shownImage, handlers = handlers, focus = s?.focusRect, onTap = tap)
+        ZoomableCanvas(s?.canvasImage ?: model.shownImage, handlers = handlers, focus = s?.focusRect, onTap = tap)
         Column(Modifier.align(Alignment.BottomEnd)) {
             if (s == null && onLayers != null && ToolRegistry.available(Tool.LAYERS)) {
                 RoundIcon(Tool.LAYERS.symbol, Modifier.padding(end = 12.dp).padding(bottom = 0.dp)) { onLayers() }
