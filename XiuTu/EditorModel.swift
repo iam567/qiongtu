@@ -1730,9 +1730,16 @@ final class EditorModel {
                                                    references: references)
                 if whole, let crop {
                     // 只发了人这一块：拼回整张，后面就和发整张的一样处理。
-                    let piece = image, sent = ops
-                    if let whole = await Task.detached(priority: .userInitiated, operation: {
-                        OutfitMask.paste(piece, crop: crop, over: OpCache.shared.image(sent, to: proxy))
+                    let piece = image, sent = ops, fixHand = region != nil
+                    if let whole = await Task.detached(priority: .userInitiated, operation: { () -> CGImage? in
+                        let base = OpCache.shared.image(sent, to: proxy)
+                        var piece = piece
+                        // 修手：AI 常把这一块整体缩一点（手就变小），按没改的周围摆回原来的大小和位置。
+                        if fixHand, let original = Self.piece(base, crop) {
+                            let fit = PieceAlign.fit(ai: piece, original: original)
+                            piece = PieceAlign.apply(fit, to: piece, context: Renderer.shared.context) ?? piece
+                        }
+                        return OutfitMask.paste(piece, crop: crop, over: base)
                     }).value { image = whole }
                 }
                 let result = image
