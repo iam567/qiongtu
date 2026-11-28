@@ -159,7 +159,8 @@ enum ReelMotion: String, CaseIterable, Identifiable {
 
     /// "自动"时第 i 段用哪一种：轮着换，整条不单调。
     static func auto(_ i: Int, kind: ReelKind) -> ReelMotion {
-        let cycle: [ReelMotion] = kind == .transition ? [.flyThrough, .orbit, .whip, .pushIn, .drone] : [.pushIn, .orbit, .pullOut, .track, .drone]
+        // 用户试下来穿越、环绕最好看（2026-11-28），甩镜、推进、航拍不太喜欢。
+        let cycle: [ReelMotion] = kind == .transition ? [.flyThrough, .orbit] : [.orbit, .flyThrough, .pullOut]
         return cycle[i % cycle.count]
     }
 }
@@ -204,6 +205,8 @@ final class ReelModel {
         var clip: URL?
         var error: String?
         var cost: Double?
+        /// 剪辑时去掉了这一段（拼整条时跳过）。
+        var excluded = false
     }
 
     let kind: ReelKind
@@ -265,6 +268,10 @@ final class ReelModel {
         }
     }
     var doneCount: Int { segments.filter { $0.status == .done }.count }
+    /// 拼进整条的段数。
+    var keptCount: Int { segments.filter { $0.status == .done && !$0.excluded }.count }
+    /// 拼整条时跳过了哪几段（没生成出来的）。
+    var note: String?
     var currentPhoto: Photo? { photos.first { $0.id == selected } }
     var currentSegment: Segment? { segments.first { $0.id == selectedSegment } }
 
@@ -458,14 +465,32 @@ final class ReelModel {
         if kind.single { runSingle() } else { run(segments.indices.map { $0 }) }
     }
 
-    /// 重新生成某一段（其余的不动），然后重新拼。
-    func redo(_ id: UUID) {
+    /// 重新生成某一段（其余的不动），可以换一种运镜，然后重新拼。
+    func redo(_ id: UUID, motion: ReelMotion? = nil) {
         guard !running, let i = segments.firstIndex(where: { $0.id == id }) else { return }
+        if let motion, motion != .auto { segments[i].motion = motion }
+        segments[i].excluded = false
         segments[i].status = .pending
         segments[i].clip = nil
         segments[i].error = nil
         output = nil
         if kind.single { runSingle() } else { run([i]) }
+    }
+
+    /// 剪辑：去掉这一段 / 用回这一段，马上重新拼。
+    func toggleExcluded(_ id: UUID) {
+        guard !running, let i = segments.firstIndex(where: { $0.id == id }) else { return }
+        segments[i].excluded.toggle()
+        Task { await stitch() }
+    }
+
+    /// 剪辑：调整顺序（只换整条里的先后，不重新生成）。
+    func moveSegment(_ id: UUID, by offset: Int) {
+        guard !running, let i = segments.firstIndex(where: { $0.id == id }) else { return }
+        let j = i + offset
+        guard segments.indices.contains(j) else { return }
+        segments.swapAt(i, j)
+        Task { await stitch() }
     }
 
     func stop() {
@@ -521,20 +546,28 @@ final class ReelModel {
                         await self?.update(id) { $0.status = state == "in_progress" ? .running : .queued }
                     }
                     group.addTask { [weak self] in
-                        do {
-                            let cost = await client.estimate(model.id, body)
-                            let status = try await client.submit(model.id, body)
-                            await self?.update(id) { $0.status = .queued }
-                            let video = try await client.wait(status, progress: mark)
-                            let (tmp, _) = try await URLSession.shared.download(from: video)
-                            try? FileManager.default.removeItem(at: dest)
-                            try FileManager.default.moveItem(at: tmp, to: dest)
-                            await self?.finished(id, clip: dest, cost: cost)
-                        } catch is CancellationError {
-                        } catch {
-                            await self?.update(id) {
-                                $0.status = .failed
-                                $0.error = error.localizedDescription
+                        // 服务器出错或生成失败（不扣费）：自动再生成一次。
+                        for attempt in 1...2 {
+                            do {
+                                let cost = await client.estimate(model.id, body)
+                                let status = try await client.submit(model.id, body)
+                                await self?.update(id) { $0.status = .queued }
+                                let video = try await client.wait(status, progress: mark)
+                                let (tmp, _) = try await URLSession.shared.download(from: video)
+                                try? FileManager.default.removeItem(at: dest)
+                                try FileManager.default.moveItem(at: tmp, to: dest)
+                                await self?.finished(id, clip: dest, cost: cost)
+                                return
+                            } catch is CancellationError {
+                                return
+                            } catch let error as HFClient.Failure where attempt == 1 && (error.transient || error.generationFailed) {
+                                continue
+                            } catch {
+                                await self?.update(id) {
+                                    $0.status = .failed
+                                    $0.error = error.localizedDescription
+                                }
+                                return
                             }
                         }
                     }
@@ -542,12 +575,8 @@ final class ReelModel {
             }
             guard !Task.isCancelled else { return }
             self.running = false
-            if let bad = self.segments.first(where: { $0.status == .failed }) {
-                self.error = bad.error
-                self.selectedSegment = bad.id
-            } else {
-                await self.stitch()
-            }
+            // 有没生成出来的段也照样把其余的剪成整条，再说哪几段跳过了。
+            await self.stitch()
         }
     }
 
@@ -687,8 +716,14 @@ final class ReelModel {
 
     /// 按顺序把各段接成一条，统一成画幅尺寸。
     func stitch() async {
-        let clips = segments.compactMap(\.clip)
-        guard clips.count == segments.count, !clips.isEmpty else { return }
+        let clips = segments.filter { !$0.excluded }.compactMap(\.clip)
+        let failed = segments.enumerated().filter { $0.element.status == .failed && !$0.element.excluded }.map { $0.offset + 1 }
+        note = failed.isEmpty ? nil : "第 \(failed.map(String.init).joined(separator: "、")) 段没生成出来，整条里先跳过了，可以单独重新生成"
+        error = failed.isEmpty ? nil : error
+        guard !clips.isEmpty else {
+            output = nil
+            return
+        }
         stitching = true
         defer { stitching = false }
         let size = aspect.size

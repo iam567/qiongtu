@@ -75,8 +75,9 @@ struct HFModel: Identifiable, Equatable {
                 minSeconds: 2, maxSeconds: 30, aspects: six, extra: ["resolution": "1080p", "generate_audio": false]),
         HFModel(id: "minimax/h3/image-to-video", title: "MiniMax H3", note: "首尾帧，2K",
                 minSeconds: 5, aspects: six, extra: ["resolution": "2K"]),
-        HFModel(id: "sand/magi-2/image-to-video", title: "Magi 2", note: "只有首帧（不能做照片转场）",
-                lastField: nil, minSeconds: 2, aspects: three, extra: ["resolution": "1080p", "generate_audio": false]),
+        // 控制台示例只有 image_url；尾帧按其他模型的写法 end_image_url，不认的话估价时就会报出来（不花钱）。
+        HFModel(id: "sand/magi-2/image-to-video", title: "Magi 2", note: "尾帧字段未经文档核对",
+                minSeconds: 2, aspects: three, extra: ["resolution": "1080p", "generate_audio": false]),
 
         // 参考生成
         HFModel(id: "bytedance/seedance-2.5/reference-to-video", title: "Seedance 2.5 参考", note: "图片 30 张、视频 10 段，最长 30 秒",
@@ -228,7 +229,28 @@ struct HFClient: Sendable {
 
     struct Failure: Error, LocalizedError {
         let text: String
+        /// 接口返回的状态码（0 = 不是接口报的）。
+        var status = 0
+        /// 生成本身失败了（没有扣费），可以再试一次。
+        var generationFailed = false
         var errorDescription: String? { text }
+        /// 服务器临时出错、排队满：等一会儿再试就行。
+        var transient: Bool { status >= 500 || status == 429 || status == 423 }
+    }
+
+    /// 临时出错（5xx、429、网络断了）就等一会儿再试，最多 tries 次。
+    private func retrying<T>(_ tries: Int = 4, _ work: () async throws -> T) async throws -> T {
+        var wait = 3.0
+        for attempt in 1... {
+            do {
+                return try await work()
+            } catch let error as Failure where error.transient && attempt < tries {
+            } catch let error as URLError where attempt < tries && error.code != .cancelled {
+            }
+            try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+            wait *= 2
+        }
+        fatalError()
     }
 
     private func request(_ path: String, method: String = "POST", json: [String: Any]? = nil) throws -> URLRequest {
@@ -249,7 +271,7 @@ struct HFClient: Sendable {
         let (data, response) = try await URLSession.shared.data(for: r)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
-        guard (200..<300).contains(status) else { throw Failure(text: Self.explain(status, body, data)) }
+        guard (200..<300).contains(status) else { throw Failure(text: Self.explain(status, body, data), status: status) }
         return body
     }
 
@@ -286,6 +308,10 @@ struct HFClient: Sendable {
 
     /// 上传一张图，返回能给模型用的公开地址。
     func upload(_ data: Data, contentType: String = "image/jpeg") async throws -> String {
+        try await retrying { try await uploadOnce(data, contentType: contentType) }
+    }
+
+    private func uploadOnce(_ data: Data, contentType: String) async throws -> String {
         let info = try await send(try request("files/generate-upload-url", json: ["content_type": contentType]))
         guard let uploadURL = (info["upload_url"] as? String).flatMap(URL.init(string:)),
               let publicURL = info["public_url"] as? String else { throw Failure(text: "Higgsfield 没有给上传地址。") }
@@ -295,15 +321,16 @@ struct HFClient: Sendable {
         for (k, v) in info["upload_headers"] as? [String: String] ?? ["Content-Type": contentType] { put.setValue(v, forHTTPHeaderField: k) }
         let (_, response) = try await URLSession.shared.upload(for: put, from: data)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(status) else { throw Failure(text: "图片上传失败（\(status)）。") }
+        guard (200..<300).contains(status) else { throw Failure(text: "上传失败（\(status)）。", status: status) }
         return publicURL
     }
 
     /// 提交生成，返回查进度的地址。
     func submit(_ endpoint: String, _ body: [String: Any]) async throws -> String {
         var r = try request(endpoint, json: body)
+        // 同一个 Idempotency-Key 重发不会重复扣费（文档：超时、5xx 后用同一个 Key 重发）。
         r.setValue(UUID().uuidString, forHTTPHeaderField: "Idempotency-Key")
-        let info = try await send(r)
+        let info = try await retrying { try await send(r) }
         if let url = info["status_url"] as? String { return url }
         if let id = info["request_id"] as? String { return base + "/requests/\(id)/status" }
         throw Failure(text: "Higgsfield 没有返回任务编号。")
@@ -340,6 +367,11 @@ struct HFClient: Sendable {
             let info: [String: Any]
             do {
                 info = try await send(try request(statusURL, method: "GET"))
+            } catch let error as Failure where error.transient {
+                // 查进度时服务器临时出错：等一会儿接着查，任务本身还在跑。
+                try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                delay = min(10, delay * 1.5)
+                continue
             } catch let error as Failure {
                 throw error
             } catch {
@@ -353,7 +385,7 @@ struct HFClient: Sendable {
                 if let video = info["video"] as? [String: Any], let s = video["url"] as? String, let url = URL(string: s) { return url }
                 if let images = info["images"] as? [[String: Any]], let s = images.first?["url"] as? String, let url = URL(string: s) { return url }
                 throw Failure(text: "Higgsfield 说做好了，但没有给结果地址。")
-            case "failed": throw Failure(text: "Higgsfield 生成失败：\(info["error"] as? String ?? "没有说原因")（没有扣费）")
+            case "failed": throw Failure(text: "Higgsfield 生成失败：\(info["error"] as? String ?? "没有说原因")（没有扣费）", generationFailed: true)
             case "nsfw": throw Failure(text: "Higgsfield 的内容审核没通过这一段（没有扣费）。")
             case "canceled": throw Failure(text: "这一段被取消了。")
             default: await progress(status)

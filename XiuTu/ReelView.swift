@@ -214,7 +214,14 @@ struct ReelView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if let error = model.error {
+            if let note = model.note, !model.running {
+                Text(note)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.accent)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let error = model.error, model.note == nil {
                 Text(error)
                     .font(.system(size: 12))
                     .foregroundStyle(Color(red: 1, green: 0.45, blue: 0.4))
@@ -232,7 +239,10 @@ struct ReelView: View {
                     .background(Theme.chip, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .disabled(model.running)
             }
-            if !model.segments.isEmpty, !kind.single { segments }
+            if !model.segments.isEmpty, !kind.single {
+                segments
+                segmentTools
+            }
             if kind != .beforeAfter {
                 HScroll {
                     HRow(spacing: 8) {
@@ -389,18 +399,75 @@ struct ReelView: View {
                             } else {
                                 Theme.chip
                             }
-                            Color.black.opacity(seg.status == .done ? 0 : 0.45)
-                            status(seg)
+                            Color.black.opacity(seg.status == .done && !seg.excluded ? 0 : 0.55)
+                            if seg.excluded {
+                                Image(systemName: "eye.slash").font(.system(size: 20, weight: .semibold)).foregroundStyle(.white)
+                            } else {
+                                status(seg)
+                            }
                         }
                     } action: { model.selectedSegment = seg.id }
-                    .contextMenu {
-                        if seg.status == .done || seg.status == .failed {
-                            Button("重新生成这一段") { model.redo(seg.id) }
-                        }
-                    }
+                    .contextMenu { segmentMenu(seg, index: index) }
                 }
             }
             .padding(.vertical, 2)
+        }
+    }
+
+    /// 剪辑一段：去掉 / 用回、换运镜重新生成、重新生成、挪前挪后。
+    @ViewBuilder
+    private func segmentMenu(_ seg: ReelModel.Segment, index: Int) -> some View {
+        if seg.status == .done {
+            Button(seg.excluded ? "用回这一段" : "不要这一段") { model.toggleExcluded(seg.id) }
+        }
+        if seg.status == .done || seg.status == .failed {
+            if kind != .beforeAfter {
+                Menu("换运镜重新生成") {
+                    ForEach(ReelMotion.allCases.filter { $0 != .auto && $0 != seg.motion }) { m in
+                        Button(m.title) { model.redo(seg.id, motion: m) }
+                    }
+                }
+            }
+            Button("重新生成这一段") { model.redo(seg.id) }
+        }
+        if kind == .montage, seg.status == .done {
+            if index > 0 { Button("往前挪") { model.moveSegment(seg.id, by: -1) } }
+            if index < model.segments.count - 1 { Button("往后挪") { model.moveSegment(seg.id, by: 1) } }
+        }
+    }
+
+    /// 选中一段时的剪辑按钮。
+    @ViewBuilder
+    private var segmentTools: some View {
+        if !kind.single, !model.running, !model.stitching, let index = model.segments.firstIndex(where: { $0.id == model.selectedSegment }) {
+            let seg = model.segments[index]
+            HStack(spacing: 8) {
+                if seg.status == .done {
+                    Chip(title: seg.excluded ? "用回这一段" : "不要这一段", symbol: seg.excluded ? "eye" : "eye.slash", selected: seg.excluded) {
+                        model.toggleExcluded(seg.id)
+                    }
+                }
+                if seg.status == .done || seg.status == .failed {
+                    if kind != .beforeAfter {
+                        Menu {
+                            ForEach(ReelMotion.allCases.filter { $0 != .auto && $0 != seg.motion }) { m in
+                                Button(m.title) { model.redo(seg.id, motion: m) }
+                            }
+                        } label: {
+                            Label("换运镜", systemImage: "arrow.triangle.2.circlepath.camera")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 12)
+                                .frame(height: 32)
+                                .background(Theme.chip, in: Capsule())
+                                .overlay(alignment: .topTrailing) { CornerBadge(text: "AI").offset(x: 4, y: -6) }
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                    }
+                }
+                Spacer(minLength: 0)
+            }
         }
     }
 
@@ -456,7 +523,7 @@ struct ReelView: View {
         } else {
             let count = model.plan().count
             HStack(spacing: 10) {
-                if !model.segments.isEmpty, model.output == nil, model.segments.allSatisfy({ $0.clip != nil }) {
+                if !model.segments.isEmpty, model.output == nil, model.keptCount > 0 {
                     Button { Task { await model.stitch() } } label: {
                         Text("拼成整条")
                             .font(.system(size: 14, weight: .semibold))
