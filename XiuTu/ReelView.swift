@@ -250,14 +250,14 @@ struct ReelView: View {
                 .padding(16)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .id(url)
-        } else if model.isSingle, let source = model.videos.first {
+        } else if let source = model.videos.first {
             // 只出一条、有原视频（名师镜头、视频翻拍、参考生成）：放原视频，生成中盖一层状态。
             LoopingPlayer(url: source.url)
                 .aspectRatio(model.aspect.size, contentMode: .fit)
                 .padding(16)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .id(source.url)
-                .overlay { if model.running { statusBadge } }
+                .overlay { if model.running || model.planning { statusBadge } }
         } else if let image = model.currentPhoto?.preview {
             Image(uiImage: image)
                 .resizable()
@@ -372,6 +372,7 @@ struct ReelView: View {
 
     /// 进度一句话：只出一条时说排队还是在生成，分段的说完成了几段。
     private var progressText: String {
+        if model.planning { return "\(model.director.title)在设计镜头" }
         if model.stitching { return "正在拼接" }
         if model.isSingle, let seg = model.segments.first {
             switch seg.status {
