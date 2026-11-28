@@ -844,7 +844,15 @@ class AISession(model: EditorModel) : ToolSession(model, Tool.AI), AiToolApi {
                 val piece = AIRunner.run(endpoint, prompt, proxy, sentOps, sent, crop, guidance, reframe, references)
                 // 换衣服、换发型只发了人这一块：拼回整张，后面就和发整张的一样处理。
                 val image = if (person && crop != null) {
-                    withContext(Dispatchers.Default) { OutfitMask.paste(piece, crop, EditOp.applyAll(sentOps, proxy)) }
+                    withContext(Dispatchers.Default) {
+                        val base = EditOp.applyAll(sentOps, proxy)
+                        // 修手：AI 常把这一块整体缩一点（手就变小），按没改的周围摆回原来的大小和位置。
+                        val placed = if (region != null) {
+                            val original = Img.downscale(Img.cropNormalized(base, crop), 1200)
+                            PieceAlign.apply(PieceAlign.fit(piece, original), piece)
+                        } else piece
+                        OutfitMask.paste(placed, crop, base)
+                    }
                 } else piece
                 // 用量 AIClient 已经记过了，这里只取来显示
                 val usage = AIClient.takeLastUsage()
