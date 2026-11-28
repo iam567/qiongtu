@@ -330,7 +330,13 @@ struct HFClient: Sendable {
         if detail.isEmpty { detail = String(data: data.prefix(300), encoding: .utf8) ?? "" }
         switch status {
         case 401: return "Higgsfield 的 API Key 不对，重新复制一遍完整的 Key 再试。"
-        case 403: return "Higgsfield 账户余额不足，充值后再试。"
+        case 403:
+            let low = detail.lowercased()
+            if low.contains("balance") || low.contains("insufficient") || low.contains("fund") || low.contains("credit") {
+                return "Higgsfield 说余额不够：\(detail)"
+            }
+            // 403 不一定是没钱：也可能是这个型号你的账户还不能用（比如要先验证邮箱）。原话照登。
+            return "Higgsfield 拒绝了这次请求（403）：\(detail.isEmpty ? "没有说原因" : detail)"
         case 404: return "Higgsfield 上找不到这个模型，或者你的账户不能用它：\(detail)"
         case 423, 503: return "这个模型暂时不可用，过一会儿再试。"
         case 429: return "Higgsfield 排队的任务太多了，等一会儿再试。"
@@ -400,7 +406,7 @@ struct HFClient: Sendable {
             if let s = info["usd"] as? String { return .success(Double(s)) }
             return .success(info["usd"] as? Double)
         }
-        if [400, 401, 404, 422].contains(status) { return .rejected(Self.explain(status, info, data)) }
+        if [400, 401, 403, 404, 422, 423].contains(status) { return .rejected(Self.explain(status, info, data)) }
         return .unknown
     }
 
