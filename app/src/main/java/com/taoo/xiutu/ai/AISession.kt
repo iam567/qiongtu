@@ -159,6 +159,7 @@ class AISession(model: EditorModel) : ToolSession(model, Tool.AI), AiToolApi {
     private var presetTitle = ""
     /** 创意玩法里选中的那一类。 */
     private var creativeKind by mutableStateOf(CreativeKind.COMIC)
+    private var sceneKind by mutableStateOf(SceneKind.FOOD)
     /** 当前结果是图层 AI 融合来的（不能"再生成一次"）。 */
     var resultFused by mutableStateOf(false)
         private set
@@ -1020,6 +1021,13 @@ class AISession(model: EditorModel) : ToolSession(model, Tool.AI), AiToolApi {
         val master = group.usesTonePreview
         val pictures = master || group == AIPresetGroup.HAIR_STYLE
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (group == AIPresetGroup.SCENE) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (kind in SceneKind.entries) {
+                        Chip(kind.title, selected = sceneKind == kind, symbol = kind.symbol) { sceneKind = kind }
+                    }
+                }
+            }
             if (group == AIPresetGroup.CREATIVE) {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (kind in CreativeKind.entries) {
@@ -1044,13 +1052,13 @@ class AISession(model: EditorModel) : ToolSession(model, Tool.AI), AiToolApi {
                     }
                 }
             }
-            key(group, if (group == AIPresetGroup.CREATIVE) creativeKind else null, GenderSetting.isMale) {
+            key(group, if (group == AIPresetGroup.CREATIVE) creativeKind else if (group == AIPresetGroup.SCENE) sceneKind else null, GenderSetting.isMale) {
                 Row(
                     Modifier.bleed(16.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = 6.dp, bottom = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(if (pictures) 10.dp else 4.dp),
                     verticalAlignment = Alignment.Top,
                 ) {
-                    val list = if (group == AIPresetGroup.CREATIVE) creativeKind.presets else group.presets
+                    val list = if (group == AIPresetGroup.CREATIVE) creativeKind.presets else if (group == AIPresetGroup.SCENE) sceneKind.presets else group.presets
                     if (group == AIPresetGroup.COMPOSE) {
                         FeatureTile(Tool.SMART_CROP.symbol, Tool.SMART_CROP.title, badge = "AI") {
                             if (!model.isBusy) model.commitTool { model.begin(Tool.SMART_CROP) }
@@ -1237,7 +1245,7 @@ class AISession(model: EditorModel) : ToolSession(model, Tool.AI), AiToolApi {
 }
 
 /** 整张重画、还是同一个人的这几组。 */
-private val FACE_GROUPS = setOf(AIPresetGroup.MASTER, AIPresetGroup.CAMERA, AIPresetGroup.COMPOSE, AIPresetGroup.LIGHT, AIPresetGroup.BODY)
+private val FACE_GROUPS = setOf(AIPresetGroup.MASTER, AIPresetGroup.CAMERA, AIPresetGroup.COMPOSE, AIPresetGroup.LIGHT, AIPresetGroup.BODY, AIPresetGroup.SCENE)
 
 /** 面板内容左右各伸出 h，横向滚动的一排能滑到屏幕边。 */
 internal fun Modifier.bleed(h: Dp): Modifier = layout { measurable, constraints ->

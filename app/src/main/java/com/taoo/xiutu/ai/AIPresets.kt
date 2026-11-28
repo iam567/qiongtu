@@ -63,6 +63,7 @@ object AIIntent {
 
 enum class AIPresetGroup(val title: String, val symbol: String) {
     FIX("修复", "wand.and.stars"),
+    SCENE("题材", "square.grid.2x2"),
     LIGHT("光线", "lightbulb"),
     REMOVE("消除", "eraser"),
     OUTFIT("换衣服", "tshirt"),
@@ -81,6 +82,7 @@ enum class AIPresetGroup(val title: String, val symbol: String) {
     val menuTitle get() = when (this) {
         CAMERA -> "相机质感"
         CREATIVE -> "创意玩法"
+        SCENE -> "题材优化"
         else -> title
     }
 
@@ -105,7 +107,7 @@ enum class AIPresetGroup(val title: String, val symbol: String) {
         val hairGroups = listOf(HAIR_STYLE, HAIR_COLOR, HAIR_CARE)
 
         /** AI 修图面板里的几组；AI 美体单独放在"美体"里。 */
-        val editGroups = listOf(FIX, LIGHT, REMOVE, OUTFIT, COMPOSE, MASTER, CAMERA, CREATIVE)
+        val editGroups = listOf(FIX, SCENE, LIGHT, REMOVE, OUTFIT, COMPOSE, MASTER, CAMERA, CREATIVE)
     }
 }
 
@@ -195,6 +197,7 @@ private val PRESETS: Map<AIPresetGroup, List<AIPreset>> by lazy {
             AIPreset("虚化背景", "drop", "保持人物清晰，把背景虚化成大光圈镜头的效果，过渡自然，发丝边缘不要出错。"),
         ),
         AIPresetGroup.CREATIVE to CreativeKind.all,
+        AIPresetGroup.SCENE to SceneKind.all,
         AIPresetGroup.MASTER to listOf(
             AIPreset("滨田英明", prompt = "给这张照片做专业调色，风格是日系胶片人像的影调：通透柔和的自然光，低反差，略微提亮的空气感，淡淡的青绿色调，自然温暖的肤色。只调整光线、色彩、反差和影调；画面内容、人物长相、姿势、服装和构图都保持原样，结果仍是一张真实的照片。"),
             AIPreset("川内伦子", prompt = "给这张照片做专业调色，风格是明亮柔和的漫射光，浅淡的粉彩色，安静轻盈的氛围。只调整光线、色彩、反差和影调；画面内容、人物长相、姿势、服装和构图都保持原样，结果仍是一张真实的照片。"),
