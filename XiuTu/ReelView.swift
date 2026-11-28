@@ -18,6 +18,9 @@ struct ReelView: View {
     @State private var askDraft = false
     @State private var showTasks = false
     @State private var dropTarget: UUID?
+    /// 画面区在看什么：点了哪张照片 / 哪段视频就看哪个；auto = 成片或默认。
+    @State private var focus: Focus = .auto
+    private enum Focus: Equatable { case auto, photo(UUID), video(UUID) }
     @State private var showSettings = false
     @State private var toast: String?
     private let hf = HFSettings.shared
@@ -103,6 +106,8 @@ struct ReelView: View {
             }
         }
         .onChange(of: model.draftSignature) { model.saveDraft() }
+        .onChange(of: model.output) { if model.output != nil { focus = .auto } }
+        .onChange(of: model.id) { focus = .auto }
         .alert(draftQuestion, isPresented: $askDraft) {
             Button("接着编辑") { model.restoreDraft() }
             Button("重新开始", role: .destructive) { model.discardDraft() }
@@ -244,7 +249,21 @@ struct ReelView: View {
 
     @ViewBuilder
     private var preview: some View {
-        if let url = model.output ?? model.currentSegment?.clip {
+        if case .video(let id) = focus, let clip = model.videos.first(where: { $0.id == id }) {
+            LoopingPlayer(url: clip.url)
+                .aspectRatio(model.aspect.size, contentMode: .fit)
+                .padding(16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .id(clip.url)
+                .overlay { if model.running || model.planning { statusBadge } }
+        } else if case .photo(let id) = focus, let image = model.photos.first(where: { $0.id == id })?.preview {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+                .padding(16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay { if model.running || model.planning { statusBadge } }
+        } else if let url = model.output ?? model.currentSegment?.clip {
             LoopingPlayer(url: url)
                 .aspectRatio(model.aspect.size, contentMode: .fit)
                 .padding(16)
@@ -536,11 +555,11 @@ struct ReelView: View {
                         .disabled(model.running)
                 }
                 ForEach(Array(model.photos.enumerated()), id: \.element.id) { index, photo in
-                    tile(title: photoTitle(index), selected: model.selected == photo.id && model.output == nil && model.selectedSegment == nil) {
+                    tile(title: photoTitle(index), selected: focus == .photo(photo.id)) {
                         if let image = photo.preview { Image(uiImage: image).resizable().scaledToFill() } else { Theme.chip }
                     } action: {
                         model.selected = photo.id
-                        model.selectedSegment = nil
+                        focus = .photo(photo.id)
                     }
                     .contextMenu {
                         if index > 0 { Button("往前挪") { model.move(photo.id, by: -1) } }
@@ -688,13 +707,16 @@ struct ReelView: View {
                 .disabled(model.running)
         }
         ForEach(Array(model.videos.enumerated()), id: \.element.id) { index, clip in
-            tile(title: model.videos.count == 1 ? "视频" : "视频 \(index + 1)", selected: false) {
+            tile(title: model.videos.count == 1 ? "视频" : "视频 \(index + 1)", selected: focus == .video(clip.id)) {
                 ZStack {
                     if let image = clip.preview { Image(uiImage: image).resizable().scaledToFill() } else { Theme.chip }
                     Image(systemName: "play.circle.fill").font(.system(size: 20)).foregroundStyle(.white.opacity(0.9))
                 }
-            } action: { if kind == .masterShot { pickingVideos = true } }
-            .contextMenu { Button("移除", role: .destructive) { model.remove(clip.id) } }
+            } action: { focus = .video(clip.id) }
+            .contextMenu {
+                if kind == .masterShot { Button("换一段视频") { pickingVideos = true } }
+                Button("移除", role: .destructive) { model.remove(clip.id) }
+            }
             .disabled(model.running)
         }
     }
@@ -715,7 +737,10 @@ struct ReelView: View {
                             Theme.chip
                             Image(systemName: "play.rectangle.fill").font(.system(size: 22)).foregroundStyle(Theme.accent)
                         }
-                    } action: { model.selectedSegment = nil }
+                    } action: {
+                        model.selectedSegment = nil
+                        focus = .auto
+                    }
                 }
                 ForEach(Array(model.segments.enumerated()), id: \.element.id) { index, seg in
                     tile(title: "第 \(index + 1) 段 · \(seg.motion.title)", selected: model.selectedSegment == seg.id) {
@@ -732,7 +757,10 @@ struct ReelView: View {
                                 status(seg)
                             }
                         }
-                    } action: { model.selectedSegment = seg.id }
+                    } action: {
+                        model.selectedSegment = seg.id
+                        focus = .auto
+                    }
                     .contextMenu { segmentMenu(seg, index: index) }
                 }
             }
