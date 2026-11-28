@@ -56,7 +56,7 @@ struct ReelView: View {
                     topBar.frame(height: 52)
                     preview.frame(maxWidth: .infinity, maxHeight: .infinity)
                     ScrollView { panel }
-                        .frame(maxHeight: 360)
+                        .frame(maxHeight: UIScreen.main.bounds.height * 0.5)
                         .fixedSize(horizontal: false, vertical: true)
                         .background(Theme.panel)
                 }
@@ -223,12 +223,21 @@ struct ReelView: View {
                 .padding(16)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .id(url)
+        } else if model.isSingle, let source = model.videos.first {
+            // 只出一条、有原视频（名师镜头、视频翻拍、参考生成）：放原视频，生成中盖一层状态。
+            LoopingPlayer(url: source.url)
+                .aspectRatio(model.aspect.size, contentMode: .fit)
+                .padding(16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .id(source.url)
+                .overlay { if model.running { statusBadge } }
         } else if let image = model.currentPhoto?.preview {
             Image(uiImage: image)
                 .resizable()
                 .scaledToFit()
                 .padding(16)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay { if model.running, model.isSingle { statusBadge } }
         } else if kind == .text {
             Image(systemName: kind.symbol)
                 .font(.system(size: 50, weight: .light))
@@ -315,6 +324,42 @@ struct ReelView: View {
         .onAppear { clampSeconds() }
         .onChange(of: hf.modelID(model.capability)) { clampSeconds() }
         .onChange(of: model.videoLength) { clampSeconds() }
+    }
+
+    /// 进度一句话：只出一条时说排队还是在生成，分段的说完成了几段。
+    private var progressText: String {
+        if model.stitching { return "正在拼接" }
+        if model.isSingle, let seg = model.segments.first {
+            switch seg.status {
+            case .uploading: return "正在上传"
+            case .queued: return "Higgsfield 排队中"
+            case .running: return "Higgsfield 生成中"
+            default: return "准备中"
+            }
+        }
+        return "已完成 \(model.doneCount) / \(model.segments.count) 段"
+    }
+
+    /// 画面上的生成状态。
+    private var statusBadge: some View {
+        VStack(spacing: 8) {
+            ProgressView().tint(.white)
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let s = max(0, Int(context.date.timeIntervalSince(model.started)))
+                Text("\(progressText) · \(s / 60):\(String(format: "%02d", s % 60))")
+                    .font(.system(size: 13, weight: .medium)).monospacedDigit()
+            }
+            Button { showTasks = true } label: {
+                Text("先去忙别的").font(.system(size: 12, weight: .semibold))
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(Color.white.opacity(0.18), in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 14)
+        .background(Color.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     /// 时长滑动条：想要几秒就几秒；改视频时是截取原视频的前几秒。
@@ -667,7 +712,7 @@ struct ReelView: View {
                 ProgressView().tint(.white)
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     let seconds = max(0, Int(context.date.timeIntervalSince(model.started)))
-                    Text(model.stitching ? "正在拼接…" : "已完成 \(model.doneCount) / \(model.segments.count) 段 · \(seconds / 60):\(String(format: "%02d", seconds % 60))")
+                    Text("\(progressText) · \(seconds / 60):\(String(format: "%02d", seconds % 60))")
                         .font(.system(size: 14))
                         .monospacedDigit()
                 }
