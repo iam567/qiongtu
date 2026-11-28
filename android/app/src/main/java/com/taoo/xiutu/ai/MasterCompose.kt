@@ -133,5 +133,25 @@ object MasterCompose {
     fun hasPerson(image: Bitmap): Boolean =
         runCatching { FaceDetector.direct(image).isNotEmpty() }.getOrDefault(false) ||
             runCatching { ShapeBodyDetector.detect(image).isNotEmpty() }.getOrDefault(false) ||
-            runCatching { FaceFinder.deep(image, thorough = true).isNotEmpty() }.getOrDefault(false)
+            runCatching { FaceFinder.deep(image, thorough = true).isNotEmpty() }.getOrDefault(false) ||
+            runCatching { tiledBody(image) }.getOrDefault(false)
+
+    /** 人很小、逆光、背对或者低着头时，整张找认不出：切成 2×2、3×3 的小块（互相重叠）再找人体。 */
+    private fun tiledBody(image: Bitmap): Boolean {
+        val w = image.width.toFloat()
+        val h = image.height.toFloat()
+        for (n in listOf(2, 3)) {
+            val tw = minOf(w, w / n * 1.4f)
+            val th = minOf(h, h / n * 1.4f)
+            for (i in 0 until n) for (j in 0 until n) {
+                val x = minOf(w - tw, maxOf(0f, i * w / n - tw * 0.15f)).toInt()
+                val y = minOf(h - th, maxOf(0f, j * h / n - th * 0.15f)).toInt()
+                val tile = Bitmap.createBitmap(image, x, y, minOf(tw.toInt(), image.width - x), minOf(th.toInt(), image.height - y))
+                val found = ShapeBodyDetector.detect(tile).isNotEmpty()
+                if (tile !== image) tile.recycle()
+                if (found) return true
+            }
+        }
+        return false
+    }
 }
