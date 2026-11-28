@@ -70,8 +70,7 @@ struct HFModel: Identifiable, Equatable {
         if id.hasPrefix("higgsfield/cinema-studio") { return ("resolution", ["480p", "720p"]) }
         if id == "kling-video/o3/video-reference" || id.hasPrefix("kling-video/omni") { return ("mode", ["std", "pro"]) }
         if id.hasPrefix("kling-video/o3") { return ("mode", ["std", "pro", "4k"]) }
-        // Magi 2 只在控制台示例里见过 1080p；720p 不认的话估价时会报出来。
-        if id.hasPrefix("sand/magi-2") { return ("resolution", ["720p", "1080p"]) }
+        // Magi 2 只有 1080p，不用选。
         return nil
     }
 
@@ -132,8 +131,9 @@ struct HFModel: Identifiable, Equatable {
         HFModel(id: "minimax/h3/image-to-video", title: "MiniMax H3", note: "首尾帧，2K",
                 minSeconds: 5, aspects: six, extra: ["resolution": "2K"]),
         // 控制台示例只有 image_url；尾帧按其他模型的写法 end_image_url，不认的话估价时就会报出来（不花钱）。
-        HFModel(id: "sand/magi-2/image-to-video", title: "Magi 2", note: "尾帧字段未经文档核对",
-                minSeconds: 2, aspects: three, extra: ["resolution": "1080p", "generate_audio": false]),
+        // https://open.higgsfield.ai/models/sand/magi-2/image-to-video/api-reference（2026-11-29 核对）：要先联系 Higgsfield 销售开通。
+        HFModel(id: "sand/magi-2/image-to-video", title: "Magi 2", note: "首尾帧，4–30 秒；需联系 Higgsfield 销售开通",
+                maxSeconds: 30, aspects: ["9:16", "16:9", "1:1", "3:4", "4:3", "21:9"], extra: ["resolution": "1080p", "generate_audio": false]),
 
         // 参考生成
         HFModel(id: "bytedance/seedance-2.5/reference-to-video", title: "Seedance 2.5 参考", note: "图片 30 张、视频 10 段，最长 30 秒",
@@ -155,8 +155,9 @@ struct HFModel: Identifiable, Equatable {
         HFModel(id: "higgsfield/cinema-studio/4.0", title: "Cinema Studio 4.0", note: "电影感，可指定运镜",
                 capability: .reference, maxImages: 30, maxVideos: 10, cameraField: "camera_movement", maxSeconds: 30,
                 aspects: six, extra: ["resolution": "720p"]),
-        HFModel(id: "sand/magi-2/reference-to-video", title: "Magi 2 参考", note: "参考字段未经文档核对",
-                capability: .reference, minSeconds: 2, aspects: three, extra: ["resolution": "1080p", "generate_audio": false]),
+        HFModel(id: "sand/magi-2/reference-to-video", title: "Magi 2 参考", note: "图片 10 张、视频 5 段，4–30 秒；需联系销售开通",
+                capability: .reference, maxImages: 10, maxVideos: 5, maxSeconds: 30, aspects: ["9:16", "16:9", "1:1", "3:4", "4:3", "21:9"],
+                extra: ["resolution": "1080p", "generate_audio": false]),
 
         // 视频改风格（文档：Kling O3 / Omni video-edit、Seedance 2.5 video-edit）
         HFModel(id: "kling-video/o3/video-edit", title: "Kling O3 视频编辑", note: "视频 3–15 秒，可加 4 张参考图",
@@ -176,8 +177,9 @@ struct HFModel: Identifiable, Equatable {
         HFModel(id: "alibaba/wan-3.0/reference-to-video", title: "Wan 3.0 参考（可设时长）", note: "原视频当参考，2–30 秒",
                 capability: .videoEdit, maxImages: 10, maxVideos: 5, minSeconds: 2, maxSeconds: 30, aspects: six,
                 extra: ["resolution": "1080p", "generate_audio": false]),
-        HFModel(id: "sand/magi-2/reference-to-video", title: "Magi 2 参考（可设时长）", note: "原视频当参考；参考字段未经文档核对",
-                capability: .videoEdit, minSeconds: 2, maxSeconds: 30, aspects: three, extra: ["resolution": "1080p", "generate_audio": false]),
+        HFModel(id: "sand/magi-2/reference-to-video", title: "Magi 2 参考（可设时长）", note: "原视频当参考，4–30 秒；需联系销售开通",
+                capability: .videoEdit, maxImages: 10, maxVideos: 5, maxSeconds: 30, aspects: ["9:16", "16:9", "1:1", "3:4", "4:3", "21:9"],
+                extra: ["resolution": "1080p", "generate_audio": false]),
         HFModel(id: "minimax/h3/reference-to-video", title: "MiniMax H3 参考（可设时长）", note: "原视频当参考，5–15 秒，2K",
                 capability: .videoEdit, minSeconds: 5, aspects: six, extra: ["resolution": "2K"]),
         HFModel(id: "kling-video/o3/video-reference", title: "Kling O3 视频参考（可设时长）", note: "原视频当参考，3–10 秒",
@@ -195,8 +197,8 @@ struct HFModel: Identifiable, Equatable {
                 capability: .text, minSeconds: 2, maxSeconds: 30, aspects: six, extra: ["resolution": "1080p", "generate_audio": false]),
         HFModel(id: "minimax/h3/text-to-video", title: "MiniMax H3", note: "2K",
                 capability: .text, minSeconds: 5, aspects: six, extra: ["resolution": "2K"]),
-        HFModel(id: "sand/magi-2/text-to-video", title: "Magi 2", note: "Sand AI",
-                capability: .text, minSeconds: 2, aspects: three, extra: ["resolution": "1080p", "generate_audio": false]),
+        HFModel(id: "sand/magi-2/text-to-video", title: "Magi 2", note: "4–30 秒；需联系 Higgsfield 销售开通",
+                capability: .text, maxSeconds: 30, aspects: ["9:16", "16:9", "1:1", "3:4", "4:3", "21:9"], extra: ["resolution": "1080p", "generate_audio": false]),
         HFModel(id: "higgsfield/cinema-studio/4.0", title: "Cinema Studio 4.0", note: "电影感，可指定运镜",
                 capability: .text, cameraField: "camera_movement", maxSeconds: 30, aspects: six, extra: ["resolution": "720p"]),
     ]
