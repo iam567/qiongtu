@@ -150,10 +150,15 @@ final class HFSettings {
 
     var isConfigured: Bool { !apiKey.isEmpty }
 
-    /// 以前分开存的 Key ID 和 Secret 合成一串。
+    /// Key 存在钥匙串账号 "higgsfield"（和 AI 修图里的 Higgsfield 服务商共用）；以前分开存的搬过来。
     private static func storedKey() -> String {
-        let key = Keychain.get("higgsfield.key")
+        let key = Keychain.get("higgsfield")
         if !key.isEmpty { return key }
+        let old = Keychain.get("higgsfield.key")
+        if !old.isEmpty {
+            Keychain.set(old, account: "higgsfield")
+            return old
+        }
         let id = Keychain.get("higgsfield.id"), secret = Keychain.get("higgsfield.secret")
         return id.isEmpty ? "" : (secret.isEmpty ? id : id + ":" + secret)
     }
@@ -175,9 +180,18 @@ final class HFSettings {
         if key.lowercased().hasPrefix("key ") { key = String(key.dropFirst(4)).trimmingCharacters(in: .whitespaces) }
         if key != apiKey { setVerified(false) }
         apiKey = key
-        Keychain.set(key, account: "higgsfield.key")
+        Keychain.set(key, account: "higgsfield")
+        Keychain.set("", account: "higgsfield.key")
         Keychain.set("", account: "higgsfield.id")
         Keychain.set("", account: "higgsfield.secret")
+        AISettings.shared.adoptHiggsfield(key)
+    }
+
+    /// AI 修图那边改了 Key（已经写进钥匙串了）。
+    func adopt(_ key: String) {
+        if Self.mock { return }
+        if key != apiKey { setVerified(false) }
+        apiKey = key
     }
 
     func setModel(_ id: String, for capability: HFCapability) {
@@ -337,7 +351,8 @@ struct HFClient: Sendable {
             switch status {
             case "completed":
                 if let video = info["video"] as? [String: Any], let s = video["url"] as? String, let url = URL(string: s) { return url }
-                throw Failure(text: "Higgsfield 说做好了，但没有给视频地址。")
+                if let images = info["images"] as? [[String: Any]], let s = images.first?["url"] as? String, let url = URL(string: s) { return url }
+                throw Failure(text: "Higgsfield 说做好了，但没有给结果地址。")
             case "failed": throw Failure(text: "Higgsfield 生成失败：\(info["error"] as? String ?? "没有说原因")（没有扣费）")
             case "nsfw": throw Failure(text: "Higgsfield 的内容审核没通过这一段（没有扣费）。")
             case "canceled": throw Failure(text: "这一段被取消了。")

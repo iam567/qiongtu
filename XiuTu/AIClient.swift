@@ -194,6 +194,12 @@ enum AIClient {
     /// 报鉴权失败就是 Key 不对。这个判断方式是按各家文档里的报错格式写的，没有拿真实 Key 试过。
     static func verify(_ endpoint: AIEndpoint) async throws -> [String] {
         if endpoint.provider.canListModels { return try await listModels(endpoint) }
+        if endpoint.provider == .higgsfield {
+            if let problem = await HFClient(key: endpoint.key, base: endpoint.baseURL.isEmpty ? "https://api.higgsfield.ai" : endpoint.baseURL).verify() {
+                throw AIError(text: problem)
+            }
+            return endpoint.provider.builtinModels.map(\.id)
+        }
         var request: URLRequest
         switch endpoint.provider {
         case .flux:
@@ -253,7 +259,78 @@ enum AIClient {
             return try await runDoubao(endpoint, prompt: payload.prompt, images: inputs(payload, limit: 10), size: nil)
         case .flux:
             return try await runFlux(endpoint, prompt: payload.prompt, images: inputs(payload, limit: 4), size: nil)
+        case .higgsfield:
+            let size = higgsfieldPixels(payload.image)
+            return try await runHiggsfield(endpoint, prompt: payload.prompt, images: inputs(payload, limit: higgsfieldLimit(endpoint.model)),
+                                           ratio: size.map { (Int($0.width), Int($0.height)) })
         }
+    }
+
+    /// 图片的像素尺寸（Higgsfield 要按原图比例选画幅）。
+    private static func higgsfieldPixels(_ data: Data) -> CGSize? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+              let w = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+              let h = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue, w > 0, h > 0 else { return nil }
+        return CGSize(width: w, height: h)
+    }
+
+    private static func higgsfieldLimit(_ model: String) -> Int {
+        if model.contains("qwen") { return 3 }
+        if model.contains("ideogram") { return 1 }
+        if model.contains("marketing-studio") { return 16 }
+        return 10
+    }
+
+    /// Higgsfield 的图片模型：先把图传上去，再提交、等结果、下载。
+    /// 字段按 https://docs.higgsfield.ai/docs/models/image-generation.md 里各型号的页面（2026-11-28）。
+    /// ratio = 原图宽高（改图时按它选最接近的画幅），nil = 文生图时由 size 决定。
+    private static func runHiggsfield(_ endpoint: AIEndpoint, prompt: String, images: [(data: Data, mime: String)],
+                                      ratio: (Int, Int)?) async throws -> Data {
+        let client = HFClient(key: endpoint.key, base: endpoint.baseURL.isEmpty ? "https://api.higgsfield.ai" : endpoint.baseURL)
+        let model = endpoint.model
+        if model.contains("qwen"), images.isEmpty { throw AIError(text: "Qwen Image 3 改图只能改图，不能凭文字生成。") }
+        var urls: [String] = []
+        for image in images {
+            let type = image.mime == "image/png" ? "image/png" : "image/jpeg"
+            urls.append(try await client.upload(image.data, contentType: type))
+        }
+        let dims = ratio ?? (1, 1)
+        var body: [String: Any] = ["prompt": prompt]
+        if model.contains("grok-imagine") {
+            body["quality"] = "medium"
+            body["resolution"] = endpoint.hires ? "2k" : "1k"
+            body["aspect_ratio"] = ratio == nil ? "auto" : nearestRatio(w: dims.0, h: dims.1, among: [(1, 1), (1, 2), (2, 1), (3, 2), (2, 3), (4, 3), (3, 4), (16, 9), (9, 16)])
+            if !urls.isEmpty { body["image_urls"] = Array(urls.prefix(10)) }
+        } else if model.contains("qwen") {
+            body["resolution"] = endpoint.hires ? "2k" : "1k"
+            body["aspect_ratio"] = nearestRatio(w: dims.0, h: dims.1, among: [(1, 1), (2, 3), (3, 2), (3, 4), (4, 3), (7, 9), (9, 7), (9, 16), (16, 9), (21, 9)])
+            body["image_urls"] = Array(urls.prefix(3))
+        } else if model.contains("ideogram") {
+            body["prompt"] = String(prompt.prefix(2048))
+            body["aspect_ratio"] = nearestRatio(w: dims.0, h: dims.1, among: [(1, 1), (1, 2), (2, 1), (2, 3), (3, 2), (4, 5), (5, 4), (9, 16), (16, 9), (3, 4), (4, 3)])
+            body["rendering_speed"] = "QUALITY"
+            if let first = urls.first { body["image_url"] = first }
+        } else if model.contains("marketing-studio") {
+            body["prompt"] = String(prompt.prefix(5000))
+            body["quality"] = "high"
+            body["resolution"] = endpoint.hires ? "4k" : "2k"
+            body["aspect_ratio"] = ratio == nil ? "auto" : nearestRatio(w: dims.0, h: dims.1, among: [(1, 1), (3, 2), (2, 3), (4, 3), (3, 4), (16, 9), (9, 16), (21, 9)])
+            if !urls.isEmpty { body["image_urls"] = Array(urls.prefix(16)) }
+        } else {
+            // 手动填的型号：按最常见的写法。
+            if !urls.isEmpty { body["image_urls"] = urls }
+        }
+        let cost = await client.estimate(model, body)
+        let status = try await client.submit(model, body)
+        let result = try await client.wait(status)
+        let (data, response) = try await URLSession.shared.data(from: result)
+        guard (response as? HTTPURLResponse)?.statusCode ?? 200 < 300, !data.isEmpty else {
+            throw AIError(text: "Higgsfield 的结果图下载不下来。")
+        }
+        finish(AIUsage(model: model, inputText: 0, inputImage: 0, output: 0, provider: .higgsfield,
+                       images: 1, inputImages: urls.count, reportedCost: cost))
+        return data
     }
 
     /// POST /images/edits，multipart/form-data，返回 data[0].b64_json。
@@ -715,6 +792,9 @@ enum AIClient {
             return try await runDoubao(endpoint, prompt: prompt, images: [], size: target)
         case .flux:
             return try await runFlux(endpoint, prompt: prompt, images: [], size: wanted ?? (1024, 1024))
+        case .higgsfield:
+            let dims = wanted ?? (1024, 1024)
+            return try await runHiggsfield(endpoint, prompt: prompt, images: [], ratio: dims.w == dims.h && wanted == nil ? nil : (dims.w, dims.h))
         }
     }
 
@@ -745,7 +825,7 @@ enum AIClient {
             request.setValue("Bearer \(endpoint.key)", forHTTPHeaderField: "Authorization")
             let json = try await send(request, provider: .grok)
             return (json["models"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }.sorted(by: >)
-        case .minimax, .qwen, .doubao, .flux:
+        case .minimax, .qwen, .doubao, .flux, .higgsfield:
             return endpoint.provider.builtinModels.map(\.id)
         }
     }

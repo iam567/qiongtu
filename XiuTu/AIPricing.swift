@@ -112,7 +112,7 @@ enum AIPricing {
             return perImage(u, u.overseas ? qwenSingapore : qwenBeijing)
         case .doubao:
             return u.overseas ? nil : perImage(u, doubao)
-        case .flux, .custom:
+        case .flux, .custom, .higgsfield:
             return nil
         }
     }
@@ -171,6 +171,8 @@ enum AIPricing {
             return text
         case .flux:
             return "按接口返回的实际扣费计（1 credit = $0.01）"
+        case .higgsfield:
+            return "每次生成前向 Higgsfield 估价，按估价记"
         case .custom:
             return nil
         }

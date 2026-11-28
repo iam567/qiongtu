@@ -4,7 +4,7 @@ import Security
 /// 可以接入的 AI 服务商。
 /// 新加的四家（Grok、通义千问、豆包、FLUX）的接口格式都是 2026-11-22 对着官方文档写的，文档地址见 AIClient 里各自的调用处。
 enum AIProvider: String, CaseIterable, Identifiable, Codable {
-    case openai, gemini, minimax, grok, qwen, doubao, flux, custom
+    case openai, gemini, minimax, grok, qwen, doubao, flux, higgsfield, custom
 
     var id: String { rawValue }
 
@@ -17,6 +17,7 @@ enum AIProvider: String, CaseIterable, Identifiable, Codable {
         case .qwen: return "通义千问（阿里云百炼）"
         case .doubao: return "豆包 Seedream（火山方舟）"
         case .flux: return "FLUX（Black Forest Labs）"
+        case .higgsfield: return "Higgsfield（Grok、Qwen 等）"
         case .custom: return "自定义（OpenAI 兼容）"
         }
     }
@@ -30,6 +31,7 @@ enum AIProvider: String, CaseIterable, Identifiable, Codable {
         case .qwen: return "千问"
         case .doubao: return "豆包"
         case .flux: return "FLUX"
+        case .higgsfield: return "Higgsfield"
         case .custom: return "自定义"
         }
     }
@@ -43,6 +45,7 @@ enum AIProvider: String, CaseIterable, Identifiable, Codable {
         case .qwen: return "https://dashscope.aliyuncs.com/api/v1"
         case .doubao: return "https://ark.cn-beijing.volces.com/api/v3"
         case .flux: return "https://api.bfl.ai/v1"
+        case .higgsfield: return "https://api.higgsfield.ai"
         case .custom: return ""
         }
     }
@@ -114,16 +117,27 @@ enum AIProvider: String, CaseIterable, Identifiable, Codable {
                 ("flux-kontext-pro", "Kontext Pro，旧版"),
                 ("flux-kontext-max", "Kontext Max，旧版"),
             ]
+        case .higgsfield:
+            // https://docs.higgsfield.ai/docs/models/image-generation.md（2026-11-28 查的，能改图的几个）
+            return [
+                ("xai/grok-imagine-image-2.0", "Grok Image 2.0，最多 10 张参考图，2K"),
+                ("alibaba/qwen-image-3/edit", "Qwen Image 3 改图，1–3 张参考图，2K，只能改图"),
+                ("marketing-studio/image", "Marketing Studio，最多 16 张参考图，4K"),
+                ("ideogram/v4.0", "Ideogram 4.0，一张图重绘，擅长文字"),
+            ]
         case .custom:
             return []
         }
     }
 
+    /// 设置和菜单里给用户看的几家（用户 2026-11-28 定的：只留 GPT Image 和 Higgsfield）。其余的代码留着，不显示。
+    static let visible: [AIProvider] = [.openai, .higgsfield]
+
     /// 能不能联网拉取型号列表。
     var canListModels: Bool {
         switch self {
         case .openai, .gemini, .grok, .custom: return true
-        case .minimax, .qwen, .doubao, .flux: return false
+        case .minimax, .qwen, .doubao, .flux, .higgsfield: return false
         }
     }
 
@@ -283,6 +297,8 @@ final class AISettings {
         if let data = UserDefaults.standard.data(forKey: Self.storeKey),
            let stored = try? JSONDecoder().decode(Stored.self, from: data) {
             active = stored.active
+            // 只留了 GPT Image 和 Higgsfield：以前选的别家改回 OpenAI。
+            if !AIProvider.visible.contains(active) { active = .openai }
             quality = stored.quality
             for (k, v) in stored.configs {
                 if let p = AIProvider(rawValue: k) { configs[p] = v }
@@ -418,8 +434,19 @@ final class AISettings {
 
     func key(_ provider: AIProvider) -> String { keys[provider] ?? "" }
 
+    /// AI Reels 那边改了 Higgsfield 的 Key：这边跟着换（同一个钥匙串账号，不用再存）。
+    func adoptHiggsfield(_ key: String) {
+        if key != self.key(.higgsfield) { update(.higgsfield) { $0.verified = false } }
+        keys[.higgsfield] = key
+    }
+
     func setKey(_ value: String, for provider: AIProvider) {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        var trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if provider == .higgsfield {
+            // 和 AI Reels 用同一个 Key。
+            if trimmed.lowercased().hasPrefix("key ") { trimmed = String(trimmed.dropFirst(4)).trimmingCharacters(in: .whitespaces) }
+            HFSettings.shared.adopt(trimmed)
+        }
         // Key 换了就要重新测试。
         if trimmed != key(provider) { update(provider) { $0.verified = false } }
         keys[provider] = trimmed

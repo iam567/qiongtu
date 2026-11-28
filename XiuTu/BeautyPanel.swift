@@ -11,7 +11,7 @@ struct ProviderMenu: View {
 
     var body: some View {
         Menu {
-            ForEach(AIProvider.allCases.filter { settings.isConfigured($0) }) { provider in
+            ForEach(AIProvider.visible.filter { settings.isConfigured($0) }) { provider in
                 Button {
                     settings.setActive(provider)
                 } label: {
@@ -55,7 +55,7 @@ struct AIErrorView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(Color(red: 1, green: 0.45, blue: 0.4))
                     .fixedSize(horizontal: false, vertical: true)
-                let others = AIProvider.allCases.filter { $0 != settings.active && settings.isConfigured($0) }
+                let others = AIProvider.visible.filter { $0 != settings.active && settings.isConfigured($0) }
                 if !others.isEmpty {
                     HStack(spacing: 8) {
                         ForEach(others) { provider in

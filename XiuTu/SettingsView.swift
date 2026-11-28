@@ -10,7 +10,7 @@ struct SettingsView: View {
         NavigationStack {
             List {
                 Section {
-                    ForEach(AIProvider.allCases) { provider in
+                    ForEach(AIProvider.visible) { provider in
                         Button { settings.setActive(provider) } label: {
                             HStack(spacing: 12) {
                                 Image(systemName: settings.active == provider ? "largecircle.fill.circle" : "circle")
@@ -29,7 +29,7 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    ForEach(AIProvider.allCases) { provider in
+                    ForEach(AIProvider.visible) { provider in
                         NavigationLink {
                             ProviderSettingsView(provider: provider)
                         } label: {
@@ -102,7 +102,7 @@ struct SettingsView: View {
     /// 各家当前型号的费率（估算费用就是按这个算的）。
     private var rateSection: some View {
         Section {
-            ForEach(AIProvider.allCases.filter { $0 != .custom }) { provider in
+            ForEach(AIProvider.visible.filter { $0 != .custom }) { provider in
                 let config = settings.config(provider)
                 let model = config.model.isEmpty ? (provider.builtinModels.first?.id ?? "") : config.model
                 VStack(alignment: .leading, spacing: 3) {
@@ -130,7 +130,7 @@ struct SettingsView: View {
 
     /// 各家的累计用量：次数、token、张数和估算费用；按币种各有一行合计。
     private var usageSection: some View {
-        let used = AIProvider.allCases.filter { settings.stats($0).requests > 0 }
+        let used = AIProvider.visible.filter { settings.stats($0).requests > 0 }
         return Section {
             if used.isEmpty {
                 Text("还没有用量").foregroundStyle(Theme.dim)

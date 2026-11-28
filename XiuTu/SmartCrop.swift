@@ -166,13 +166,18 @@ extension AIClient {
         case .qwen: return ["qwen4-max", "qwen3.7-plus"]
         case .doubao: return ["doubao-seed-2-1-pro-260915"]
         case .minimax: return ["MiniMax-M3.1-Flash", "MiniMax-M3"]
-        case .flux: return []
+        case .flux, .higgsfield: return []
         }
     }
 
     /// 看一张图，回答文字。
     static func look(_ endpoint: AIEndpoint, prompt: String, jpeg: Data) async throws -> String {
         let models = lookModels(endpoint)
+        // Higgsfield 只能画图：看图改用 OpenAI（填了 Key 的话）。
+        if models.isEmpty, endpoint.provider == .higgsfield,
+           let openai = await MainActor.run(body: { AISettings.shared.isConfigured(.openai) ? AISettings.shared.endpoint(.openai) : nil }) {
+            return try await look(openai, prompt: prompt, jpeg: jpeg)
+        }
         guard !models.isEmpty else { throw AIError(text: "\(endpoint.provider.shortTitle) 只能画图、不能看图，换一家服务商再试。") }
         var last: Error?
         for model in models {
