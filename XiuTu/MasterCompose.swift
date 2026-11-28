@@ -135,5 +135,28 @@ enum MasterCompose {
         try? VNImageRequestHandler(cgImage: image, options: [:]).perform([human, face])
         let people = (human.results ?? []).filter { $0.confidence >= 0.5 }
         return !people.isEmpty || !(face.results ?? []).isEmpty || !FaceFinder.deep(image, thorough: true).isEmpty
+            || tiledHuman(image)
+    }
+
+    /// 人很小、逆光、背对或者低着头时，整张找认不出：切成 2×2、3×3 的小块（互相重叠）再找人体。
+    static func tiledHuman(_ image: CGImage) -> Bool {
+        let w = CGFloat(image.width), h = CGFloat(image.height)
+        for n in [2, 3] {
+            let tw = min(w, w / CGFloat(n) * 1.4), th = min(h, h / CGFloat(n) * 1.4)
+            for i in 0..<n {
+                for j in 0..<n {
+                    let x = min(w - tw, max(0, CGFloat(i) * w / CGFloat(n) - tw * 0.15))
+                    let y = min(h - th, max(0, CGFloat(j) * h / CGFloat(n) - th * 0.15))
+                    guard let tile = image.cropping(to: CGRect(x: x, y: y, width: tw, height: th).integral) else { continue }
+                    let full = VNDetectHumanRectanglesRequest()
+                    full.upperBodyOnly = false
+                    let upper = VNDetectHumanRectanglesRequest()
+                    upper.upperBodyOnly = true
+                    try? VNImageRequestHandler(cgImage: tile, options: [:]).perform([full, upper])
+                    if ((full.results ?? []) + (upper.results ?? [])).contains(where: { $0.confidence >= 0.6 }) { return true }
+                }
+            }
+        }
+        return false
     }
 }
