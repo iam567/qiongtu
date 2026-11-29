@@ -332,7 +332,13 @@ struct ReelView: View {
                 }
                 .disabled(model.running)
                 masterPicker
-                if model.isFilm { storyboard }
+                if model.isFilm {
+                    // 重新导演：先定要求、画幅、片长，AI 再按这个写分镜。
+                    extraField
+                    aspectSection
+                    durationSlider
+                    storyboard
+                }
             }
             if kind != .beforeAfter, kind != .masterShot, kind != .dreamVideo {
                 ReelSection(title: "运镜") {
@@ -346,25 +352,13 @@ struct ReelView: View {
                 }
                 .disabled(model.running)
             }
-            if model.isSingle || kind == .masterShot {
-                TextField(kind == .videoRemake || kind == .masterShot || kind == .dreamVideo ? "补充要求（可以不写）" : "想要什么样的视频", text: $model.text, axis: .vertical)
-                    .lineLimit(2...5)
-                    .focused($typing)
-                    .font(.system(size: 14))
-                    .padding(12)
-                    .background(Theme.chip, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                    .disabled(model.running)
-            }
-            // 改视频时长度、画幅跟着原视频，不用选。
-            // 改视频时画幅跟着原视频，不用选。
-            if model.capability != .videoEdit {
-                ReelSection(title: "画幅") {
-                    ReelSegmented(options: ReelAspect.allCases.map { .init(value: $0, title: $0.title) }, selection: model.aspect) { model.aspect = $0 }
+            if !model.isFilm {
+                if model.isSingle || kind == .masterShot { extraField }
+                // 改视频时画幅跟着原视频，不用选。
+                if model.capability != .videoEdit { aspectSection }
+                if model.capability != .videoEdit || model.videoLength != nil || !model.trimsSource {
+                    durationSlider
                 }
-                .disabled(model.running)
-            }
-            if model.capability != .videoEdit || model.videoLength != nil || !model.trimsSource {
-                durationSlider
             }
             if let options = model.hfModel.resolutionOptions {
                 ReelSection(title: "清晰度") {
@@ -391,6 +385,23 @@ struct ReelView: View {
             model.shotPlan = plan
         }
         .onChange(of: model.director) { if model.isFilm, !model.running { model.shotPlan = nil } }
+    }
+
+    private var extraField: some View {
+        TextField(kind == .videoRemake || kind == .masterShot || kind == .dreamVideo ? "补充要求（可以不写）" : "想要什么样的视频", text: $model.text, axis: .vertical)
+            .lineLimit(2...5)
+            .focused($typing)
+            .font(.system(size: 14))
+            .padding(12)
+            .background(Theme.chip, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .disabled(model.running)
+    }
+
+    private var aspectSection: some View {
+        ReelSection(title: "画幅") {
+            ReelSegmented(options: ReelAspect.allCases.map { .init(value: $0, title: $0.title) }, selection: model.aspect) { model.aspect = $0 }
+        }
+        .disabled(model.running)
     }
 
     /// 进度一句话：只出一条时说排队还是在生成，分段的说完成了几段。
