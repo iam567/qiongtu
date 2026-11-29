@@ -228,6 +228,8 @@ final class ReelModel {
         var statusURL: String?
         /// 失败了，但 Higgsfield 那边已经做了/在做：能接着取回来，不用重新提交、不再扣钱。
         var retrievable = false
+        /// 交给 Higgsfield 之前就断网失败了（没扣钱）：网好了自动重新生成。
+        var offline = false
         /// 重新导演：这一段拍分镜里的哪几个镜头。
         var shots: [Int] = []
         /// 这一段用的是哪两张照片（调顺序时没变的段可以留着不重做）。
@@ -333,6 +335,7 @@ final class ReelModel {
             var statusURL: String?
             var shots: [Int]?
             var retrievable: Bool?
+            var offline: Bool?
         }
         var photos: [String]
         var videos: [String]
@@ -376,7 +379,8 @@ final class ReelModel {
                   let data = try? Data(contentsOf: dir.appendingPathComponent("draft.json")),
                   let d = try? JSONDecoder().decode(Draft.self, from: data) else { return nil }
             // 还在等的，或者断网没取回来的（能接着取）。
-            let pending = d.segments.contains { $0.statusURL != nil && $0.clip == nil && ($0.status != "failed" || $0.retrievable == true) }
+            let pending = d.segments.contains { ($0.statusURL != nil && $0.clip == nil && ($0.status != "failed" || $0.retrievable == true))
+                || ($0.status == "failed" && $0.offline == true) }
             return DraftInfo(id: id, saved: d.saved, submitted: d.submitted ?? (pending || d.output != nil), pending: pending,
                              hasContent: !d.photos.isEmpty || !d.videos.isEmpty || !d.text.isEmpty)
         }
@@ -451,7 +455,7 @@ final class ReelModel {
         let segs = segments.map { s in
             Draft.Seg(first: s.first, last: s.last, motion: s.motion.rawValue, status: "\(s.status)", clip: s.clip?.lastPathComponent,
                       error: s.error, cost: s.cost, excluded: s.excluded, statusURL: s.statusURL, shots: s.shots,
-                      retrievable: s.retrievable)
+                      retrievable: s.retrievable, offline: s.offline)
         }
         let d = Draft(photos: photos.map(\.url.lastPathComponent), videos: videos.map(\.url.lastPathComponent), text: text,
                       motion: motion.rawValue, aspect: aspect.rawValue, seconds: seconds, segments: segs,
@@ -514,6 +518,7 @@ final class ReelModel {
             seg.statusURL = s.statusURL
             seg.shots = s.shots ?? []
             seg.retrievable = s.retrievable ?? false
+            seg.offline = s.offline ?? false
             if seg.clip != nil {
                 seg.status = .done
             } else if s.status == "failed", seg.retrievable, seg.statusURL != nil {
@@ -920,10 +925,12 @@ final class ReelModel {
                                 continue
                             } catch {
                                 let (text, keep) = ReelModel.explain(error, submitted: sent)
+                                let offline = !sent && error is URLError
                                 await self?.update(id) {
                                     $0.status = .failed
                                     $0.error = text
                                     $0.retrievable = keep
+                                    $0.offline = offline
                                 }
                                 return
                             }
@@ -1322,10 +1329,12 @@ final class ReelModel {
                                 continue
                             } catch {
                                 let (text, keep) = ReelModel.explain(error, submitted: sent)
+                                let offline = !sent && error is URLError
                                 await self?.update(id) {
                                     $0.status = .failed
                                     $0.error = text
                                     $0.retrievable = keep
+                                    $0.offline = offline
                                 }
                                 return
                             }
@@ -1489,6 +1498,7 @@ final class ReelModel {
             segments[i].status = .failed
             segments[i].error = text
             segments[i].retrievable = keep
+            segments[i].offline = !submitted && error is URLError
         }
         self.error = text
     }
@@ -1510,7 +1520,7 @@ final class ReelModel {
             if submitted {
                 return ("Higgsfield 已经收下这一段在做了，把视频取回来时\(why)。点“重新取回”接着取，不会再扣钱。", true)
             }
-            return ("上传素材、提交给 Higgsfield 时\(why)。还没开始生成，没有扣钱，可以直接重新生成。", false)
+            return ("上传素材、提交给 Higgsfield 时\(why)。还没开始生成，没有扣钱；网好了会自动重新生成。", false)
         }
         if let f = error as? HFClient.Failure { return (f.text, submitted && f.stillRunning) }
         return (error.localizedDescription, false)
@@ -1518,7 +1528,24 @@ final class ReelModel {
 
     /// 回到前台：断网没取回来的段接着取。
     func retryFetches() {
-        guard !running, segments.contains(where: { $0.retrievable && $0.statusURL != nil && $0.status == .failed }) else { return }
+        guard !running else { return }
+        // 没交出去就断网的（没扣钱）：网好了自动重新生成这几段。
+        let offline = segments.indices.filter { segments[$0].status == .failed && segments[$0].offline && !segments[$0].retrievable }
+        if !offline.isEmpty, hf.client != nil {
+            for i in offline {
+                segments[i].status = .pending
+                segments[i].offline = false
+                segments[i].error = nil
+                segments[i].clip = nil
+            }
+            output = nil
+            error = nil
+            note = nil
+            started = Date()
+            if isFilm { runFilm(offline) } else if isSingle { runSingle() } else { run(offline) }
+            return
+        }
+        guard segments.contains(where: { $0.retrievable && $0.statusURL != nil && $0.status == .failed }) else { return }
         for i in segments.indices where segments[i].retrievable && segments[i].statusURL != nil && segments[i].status == .failed {
             segments[i].status = .queued
             segments[i].retrievable = false

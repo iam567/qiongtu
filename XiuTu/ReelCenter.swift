@@ -74,6 +74,8 @@ final class ReelCenter {
             for draft in drafts where draft.submitted && draft.pending && !jobs.contains(where: { $0.id == draft.id }) {
                 let m = ReelModel(kind: kind, id: draft.id)
                 m.restoreDraft()
+                // 上次断网没交出去的段：打开就自动重新生成（没扣过钱）。
+                m.retryFetches()
                 jobs.append(m)
             }
         }
