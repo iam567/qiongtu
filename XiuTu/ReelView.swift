@@ -379,10 +379,9 @@ struct ReelView: View {
         .onChange(of: hf.modelID(model.capability)) { clampSeconds() }
         .onChange(of: model.videoLength) { clampSeconds() }
         .onChange(of: model.seconds) {
-            // 改了片长：分镜的镜头时长跟着拉伸。
-            guard model.isFilm, !model.running, var plan = model.shotPlan, plan.total != model.seconds else { return }
-            DirectorFilm.fit(&plan.shots, to: model.seconds)
-            model.shotPlan = plan
+            // 改了片长：原来的分镜对不上了，作废，按新片长重写（不硬拉长）。
+            guard model.isFilm, let plan = model.shotPlan, plan.total != model.seconds else { return }
+            model.dropPlan()
         }
         .onChange(of: model.director) { if model.isFilm, !model.running { model.shotPlan = nil } }
     }
@@ -399,7 +398,10 @@ struct ReelView: View {
 
     private var aspectSection: some View {
         ReelSection(title: "画幅") {
-            ReelSegmented(options: ReelAspect.allCases.map { .init(value: $0, title: $0.title) }, selection: model.aspect) { model.aspect = $0 }
+            ReelSegmented(options: ReelAspect.allCases.map { .init(value: $0, title: $0.title) }, selection: model.aspect) {
+                if model.isFilm, $0 != model.aspect { model.dropPlan() }
+                model.aspect = $0
+            }
         }
         .disabled(model.running)
     }
@@ -453,7 +455,13 @@ struct ReelView: View {
                     .monospacedDigit()
                     .frame(width: 52, alignment: .leading)
                 if range.lowerBound < range.upperBound {
-                    Slider(value: Binding(get: { Double(model.seconds) }, set: { model.seconds = Int($0.rounded()) }),
+                    Slider(value: Binding(get: { Double(model.seconds) }, set: { v in
+                        let new = Int(v.rounded())
+                        guard new != model.seconds else { return }
+                        model.seconds = new
+                        // 重新导演：片长变了，原来的分镜作废，按新片长重新写。
+                        if model.isFilm { model.dropPlan() }
+                    }),
                            in: Double(range.lowerBound)...Double(range.upperBound), step: 1)
                         .tint(Theme.accent)
                     Text("\(range.upperBound)").font(.system(size: 11)).monospacedDigit().foregroundStyle(Theme.dim)
@@ -645,7 +653,7 @@ struct ReelView: View {
                 }
                 if !model.planning {
                     Button { Task { await model.makePlan() } } label: {
-                        Label(model.shotPlan == nil ? "先看分镜" : "换一版分镜", systemImage: "list.bullet.rectangle")
+                        Label(model.shotPlan == nil ? "按 \(model.seconds) 秒写分镜" : "换一版分镜", systemImage: "list.bullet.rectangle")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity, minHeight: 36)
@@ -983,7 +991,9 @@ struct ReelView: View {
                 }
                 Button { generate() } label: {
                     Text(model.isSingle ? (model.output == nil ? "生成视频" : "再生成一条")
-                         : (model.segments.isEmpty ? "生成视频（\(count) 段）" : "全部重新生成"))
+                         : (model.segments.isEmpty
+                            ? (model.isFilm && model.shotPlan == nil ? "写分镜并生成" : "生成视频（\(count) 段）")
+                            : "全部重新生成"))
                         .font(.system(size: 15, weight: .bold))
                         .foregroundStyle(.black)
                         .frame(maxWidth: .infinity, minHeight: 42)

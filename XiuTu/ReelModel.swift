@@ -783,6 +783,14 @@ final class ReelModel {
         output = nil
     }
 
+    /// 片长、画幅改了：原来的分镜不要了（生成时或点按钮时按新的重写）。
+    func dropPlan() {
+        guard shotPlan != nil, !running, !planning else { return }
+        shotPlan = nil
+        segments = []
+        output = nil
+    }
+
     /// 按分镜拍：关键帧当参考，分几次拍，再剪成整条。
     private func runFilm(_ indices: [Int]) {
         guard let client = hf.client, let plan = shotPlan else { running = false; return }
