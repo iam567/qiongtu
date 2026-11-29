@@ -69,9 +69,16 @@ enum DreamAnime: String, CaseIterable, Identifiable {
 }
 
 enum DreamVideo {
-    static func prompt(style: DreamStyle, anime: DreamAnime, light: Bool, scenery: Bool, effects: Bool, extra: String) -> String {
-        var t = "Restyle this phone video into \(style.english)."
-        t += " Keep exactly the same composition, framing, camera movement, timing, people and scene"
+    /// 梦幻视频能选的模型：视频编辑类，加上 MiniMax H3 参考（用户 2026-11-29 要的；照着原视频重画，构图会变）。
+    static func allows(_ m: HFModel) -> Bool {
+        m.sourceField != nil || (m.capability == .videoEdit && m.id == "minimax/h3/reference-to-video")
+    }
+
+    static func prompt(style: DreamStyle, anime: DreamAnime, light: Bool, scenery: Bool, effects: Bool, extra: String,
+                       asReference: Bool = false) -> String {
+        var t = asReference
+            ? "Recreate the reference video shot for shot in \(style.english). Follow it as closely as possible: the same composition, framing, camera movement, timing, people, their actions and the scene"
+            : "Restyle this phone video into \(style.english). Keep exactly the same composition, framing, camera movement, timing, people and scene"
         t += scenery ? "; only enrich the sky and nature as described below." : "; do not move, add or remove anything."
         t += " Remove the flat, gray, hazy phone-video look: lift the haze, much higher clarity, crisp fine detail, clean edges, rich contrast."
         t += " " + anime.english

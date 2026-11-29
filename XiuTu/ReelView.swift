@@ -510,10 +510,11 @@ struct ReelView: View {
         HStack(spacing: 8) {
             Menu {
                 // 你的账户用不了的排到后面、标出来。
-                let usable = model.capability.models.filter { (!kind.needsLastFrame || $0.lastField != nil) && (kind != .videoRemake || ($0.videosField != nil && $0.maxVideos > 0)) && (!model.isFilm || ($0.imagesField != nil && !$0.needsVideo)) && (kind != .dreamVideo || $0.sourceField != nil) }
+                let usable = model.capability.models.filter { (!kind.needsLastFrame || $0.lastField != nil) && (kind != .videoRemake || ($0.videosField != nil && $0.maxVideos > 0)) && (!model.isFilm || ($0.imagesField != nil && !$0.needsVideo)) && (kind != .dreamVideo || DreamVideo.allows($0)) }
                 ForEach(usable.filter { !hf.unavailable($0.id) } + usable.filter { hf.unavailable($0.id) }) { m in
                     Button { hf.setModel(m.id, for: model.capability) } label: {
-                        let name = hf.unavailable(m.id) ? m.title + "（账户不可用）" : m.title
+                        let base = kind == .dreamVideo && m.sourceField == nil ? m.title + "（构图会变）" : m.title
+                        let name = hf.unavailable(m.id) ? base + "（账户不可用）" : base
                         if hf.modelID(model.capability) == m.id { Label(name, systemImage: "checkmark") } else { Text(name) }
                     }
                 }

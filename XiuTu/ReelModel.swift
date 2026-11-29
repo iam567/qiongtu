@@ -576,8 +576,8 @@ final class ReelModel {
 
     var hfModel: HFModel {
         let m = hf.model(capability)
-        // 梦幻视频要保住原来的构图运镜：只用视频编辑类（选到参考类就换成第一个视频编辑类）。
-        if kind == .dreamVideo, m.sourceField == nil, let edit = HFCapability.videoEdit.models.first(where: { $0.sourceField != nil }) { return edit }
+        // 梦幻视频要保住原来的构图运镜：只用视频编辑类，外加用户点名要的 MiniMax H3 参考（构图会变）。
+        if kind == .dreamVideo, !DreamVideo.allows(m), let edit = HFCapability.videoEdit.models.first(where: { $0.sourceField != nil }) { return edit }
         return m
     }
 
@@ -710,6 +710,11 @@ final class ReelModel {
                         aspect = r > 1.2 ? .landscape : (r > 0.85 ? .square : .portrait)
                     }
                     if kind == .masterShot || kind == .dreamVideo, !keepSegments, trimsSource { seconds = secondsRange.upperBound }
+                    // 梦幻视频用参考类模型：时长默认跟原视频一样长（节奏才对得上）。
+                    if kind == .dreamVideo, !keepSegments, !trimsSource {
+                        seconds = Int(length.rounded())
+                        clampSeconds()
+                    }
                 }
             }
         }
@@ -953,7 +958,8 @@ final class ReelModel {
         case .montage:
             return "Bring this photo to life as a short cinematic video clip. Camera movement: \(s.motion.english). Add subtle natural motion in the scene (hair, fabric, water, leaves, clouds, light). \(keep)"
         case .dreamVideo:
-            return DreamVideo.prompt(style: dreamStyle, anime: dreamAnime, light: dreamLight, scenery: dreamScenery, effects: dreamEffects, extra: text)
+            return DreamVideo.prompt(style: dreamStyle, anime: dreamAnime, light: dreamLight, scenery: dreamScenery, effects: dreamEffects, extra: text,
+                                     asReference: hfModel.sourceField == nil)
         case .masterShot:
             if !videos.isEmpty {
                 var p = MasterShot.prompt(director, camera: camera, extra: text, asReference: hfModel.sourceField == nil)
@@ -1022,8 +1028,11 @@ final class ReelModel {
             switch kind {
             case .text: return body(first, first: nil, last: nil, seconds: seconds, resolution: resolution)
             case .masterShot where !videos.isEmpty, .dreamVideo:
+                // 参考类模型：原视频当参考视频发，时长自己定。
+                let asRef = hfModel.sourceField == nil
                 return body(first, first: nil, last: nil, images: photos.isEmpty ? [] : [sample],
-                            source: "https://example.com/clip.mp4", resolution: resolution)
+                            videos: asRef ? ["https://example.com/clip.mp4"] : [],
+                            source: asRef ? nil : "https://example.com/clip.mp4", seconds: asRef ? seconds : nil, resolution: resolution)
             case .reference, .videoRemake:
                 return body(first, first: nil, last: nil, images: photos.isEmpty ? [] : [sample],
                             videos: videos.isEmpty ? [] : ["https://example.com/clip.mp4"], seconds: seconds, resolution: resolution)
