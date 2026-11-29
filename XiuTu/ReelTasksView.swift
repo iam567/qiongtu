@@ -13,7 +13,11 @@ struct ReelTasksView: View {
     private let center = ReelCenter.shared
     private let library = ReelLibrary.shared
     @State private var playing: ReelWork?
-    @State private var confirmDelete: ReelWork?
+    /// 要删的（一条或多选的几条），确认后删。
+    @State private var confirmDelete: [ReelWork]?
+    /// 多选删除。
+    @State private var selecting = false
+    @State private var picked: Set<UUID> = []
 
     private let columns = [GridItem(.adaptive(minimum: Platform.isMac ? 170 : 150), spacing: 12)]
 
@@ -27,7 +31,19 @@ struct ReelTasksView: View {
                 Spacer()
                 Text("后台任务").font(.system(size: 16, weight: .bold))
                 Spacer()
-                Color.clear.frame(width: 44, height: 44)
+                if library.items.isEmpty {
+                    Color.clear.frame(width: 44, height: 44)
+                } else {
+                    Button {
+                        selecting.toggle()
+                        picked = []
+                    } label: {
+                        Text(selecting ? "完成" : "选择").font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(selecting ? Theme.accent : .white)
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 8)
@@ -60,20 +76,50 @@ struct ReelTasksView: View {
                 }
                 .padding(16)
             }
+            if selecting { selectionBar }
         }
+        .onChange(of: library.items.isEmpty) { if library.items.isEmpty { selecting = false } }
         .background((Platform.isMac ? MacTheme.canvas : Theme.bg).ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .navigationBarBackButtonHidden(true)
         .sheet(item: $playing) { item in ReelWorkPlayer(item: item) }
-        .confirmationDialog("删除这条视频？删了就找不回来了。", isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }),
+        .confirmationDialog(confirmDelete.map { $0.count > 1 ? "删除这 \($0.count) 条视频？删了就找不回来了。" : "删除这条视频？删了就找不回来了。" } ?? "",
+                            isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }),
                             titleVisibility: .visible) {
             Button("删除", role: .destructive) {
-                if let item = confirmDelete { library.remove(item) }
+                for item in confirmDelete ?? [] { library.remove(item) }
+                picked.subtract((confirmDelete ?? []).map(\.id))
                 confirmDelete = nil
             }
             Button("取消", role: .cancel) { confirmDelete = nil }
         }
         .preferredColorScheme(.dark)
+    }
+
+    /// 多选时底下的：全选、删除。
+    private var selectionBar: some View {
+        let all = picked.count == library.items.count
+        return HStack(spacing: 12) {
+            Button { picked = all ? [] : Set(library.items.map(\.id)) } label: {
+                Text(all ? "全不选" : "全选").font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(Theme.chip, in: Theme.buttonShape)
+            }
+            .buttonStyle(.plain)
+            Button { confirmDelete = library.items.filter { picked.contains($0.id) } } label: {
+                Label(picked.isEmpty ? "删除" : "删除 \(picked.count) 条", systemImage: "trash")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(Color.red.opacity(picked.isEmpty ? 0.3 : 0.85), in: Theme.buttonShape)
+            }
+            .buttonStyle(.plain)
+            .disabled(picked.isEmpty)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background((Platform.isMac ? MacTheme.canvas : Theme.bg).ignoresSafeArea(edges: .bottom))
     }
 
     private func close() {
@@ -116,7 +162,13 @@ struct ReelTasksView: View {
     }
 
     private func workCard(_ item: ReelWork) -> some View {
-        Button { playing = item } label: {
+        Button {
+            if selecting {
+                if picked.contains(item.id) { picked.remove(item.id) } else { picked.insert(item.id) }
+            } else {
+                playing = item
+            }
+        } label: {
             VStack(alignment: .leading, spacing: 6) {
                 ZStack(alignment: .bottomTrailing) {
                     if let image = library.thumbnail(item) {
@@ -133,7 +185,23 @@ struct ReelTasksView: View {
                 .frame(height: Platform.isMac ? 120 : 110)
                 .frame(maxWidth: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay { Image(systemName: "play.circle.fill").font(.system(size: 28)).foregroundStyle(.white.opacity(0.85)) }
+                .overlay {
+                    if !selecting { Image(systemName: "play.circle.fill").font(.system(size: 28)).foregroundStyle(.white.opacity(0.85)) }
+                }
+                .overlay {
+                    if selecting, picked.contains(item.id) {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.accent, lineWidth: 3)
+                    }
+                }
+                .overlay(alignment: .topTrailing) {
+                    if selecting {
+                        Image(systemName: picked.contains(item.id) ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 22, weight: .semibold))
+                            .foregroundStyle(picked.contains(item.id) ? Theme.accent : .white)
+                            .background(Circle().fill(Color.black.opacity(0.35)))
+                            .padding(7)
+                    }
+                }
                 Text(item.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                 Text(item.detail).font(.system(size: 11)).foregroundStyle(Theme.dim).lineLimit(1)
                 Text(item.date, format: .dateTime.month().day().hour().minute()).font(.system(size: 10)).foregroundStyle(Theme.dim)
@@ -142,7 +210,7 @@ struct ReelTasksView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .contextMenu { Button("删除", role: .destructive) { confirmDelete = item } }
+        .contextMenu { Button("删除", role: .destructive) { confirmDelete = [item] } }
     }
 
     private func duration(_ s: Double) -> String {
@@ -157,6 +225,7 @@ struct ReelWorkPlayer: View {
     @Environment(\.dismiss) private var dismiss
     @State private var pickingFolder = false
     @State private var note: String?
+    @State private var confirmDelete = false
 
     var body: some View {
         VStack(spacing: 14) {
@@ -164,6 +233,8 @@ struct ReelWorkPlayer: View {
                 Text(item.title).font(.system(size: 15, weight: .bold))
                 Text(item.detail).font(.system(size: 12)).foregroundStyle(Theme.dim).lineLimit(1)
                 Spacer()
+                Button { confirmDelete = true } label: { Image(systemName: "trash").font(.system(size: 15, weight: .semibold)).frame(width: 36, height: 36) }
+                    .buttonStyle(.plain)
                 Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 15, weight: .semibold)).frame(width: 36, height: 36) }
                     .buttonStyle(.plain)
             }
@@ -187,6 +258,13 @@ struct ReelWorkPlayer: View {
         .frame(minWidth: Platform.isMac ? 520 : nil, minHeight: Platform.isMac ? 620 : nil)
         .background(Theme.bg.ignoresSafeArea())
         .preferredColorScheme(.dark)
+        .confirmationDialog("删除这条视频？删了就找不回来了。", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("删除", role: .destructive) {
+                ReelLibrary.shared.remove(item)
+                dismiss()
+            }
+            Button("取消", role: .cancel) {}
+        }
         .fileImporter(isPresented: $pickingFolder, allowedContentTypes: [.folder]) { result in
             guard case .success(let folder) = result else { return }
             _ = folder.startAccessingSecurityScopedResource()
