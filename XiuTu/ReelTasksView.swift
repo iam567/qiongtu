@@ -18,6 +18,8 @@ struct ReelTasksView: View {
     /// 多选删除。
     @State private var selecting = false
     @State private var picked: Set<UUID> = []
+    /// 要删的没做完的任务。
+    @State private var confirmJob: ReelModel?
 
     private let columns = [GridItem(.adaptive(minimum: Platform.isMac ? 170 : 150), spacing: 12)]
 
@@ -58,6 +60,14 @@ struct ReelTasksView: View {
                             }
                         }
                     }
+                    let unfinished = center.unfinished
+                    if !unfinished.isEmpty {
+                        ReelSection(title: "没做完", trailing: "\(unfinished.count)") {
+                            VStack(spacing: 8) {
+                                ForEach(unfinished, id: \.id) { model in unfinishedRow(model) }
+                            }
+                        }
+                    }
                     ReelSection(title: "作品", trailing: library.items.isEmpty ? nil : "\(library.items.count) 条") {
                         if library.items.isEmpty {
                             VStack(spacing: 10) {
@@ -92,6 +102,14 @@ struct ReelTasksView: View {
                 confirmDelete = nil
             }
             Button("取消", role: .cancel) { confirmDelete = nil }
+        }
+        .confirmationDialog("删除这条没做完的任务？已经扣的钱不会退，素材和已生成的段也一起删掉。",
+                            isPresented: Binding(get: { confirmJob != nil }, set: { if !$0 { confirmJob = nil } }), titleVisibility: .visible) {
+            Button("删除", role: .destructive) {
+                if let m = confirmJob { center.remove(m) }
+                confirmJob = nil
+            }
+            Button("取消", role: .cancel) { confirmJob = nil }
         }
         .preferredColorScheme(.dark)
     }
@@ -159,6 +177,59 @@ struct ReelTasksView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    /// 没做完的一条：说清楚卡在哪，点进去接着做；也能删。
+    private func unfinishedRow(_ model: ReelModel) -> some View {
+        let failed = model.segments.filter { $0.status == .failed }
+        let fetch = failed.contains { $0.retrievable }
+        let why: String = {
+            if model.segments.isEmpty { return "上次没存下进度（旧版本的问题），打开可以重新生成" }
+            if fetch { return "有 \(failed.count) 段没取回来，打开后点“重新取回”（不再扣钱）" }
+            if !failed.isEmpty { return "有 \(failed.count) 段没生成出来：" + (failed.first?.error ?? "") }
+            let left = model.segments.filter { $0.status != .done }.count
+            return left > 0 ? "还有 \(left) 段没生成，打开接着做" : "都生成好了，打开拼成整条"
+        }()
+        return HStack(spacing: 12) {
+            Button {
+                onOpenJob?(model)
+                if asSheet { dismiss() }
+            } label: {
+                HStack(spacing: 12) {
+                    ZStack {
+                        if let image = model.photos.first?.preview ?? model.videos.first?.preview {
+                            Image(uiImage: image).resizable().scaledToFill()
+                        } else {
+                            Theme.chip
+                            Image(systemName: model.kind.symbol).foregroundStyle(Theme.dim)
+                        }
+                    }
+                    .frame(width: 52, height: 52)
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Text(model.kind.title).font(.system(size: 14, weight: .semibold))
+                            if let at = model.submittedAt {
+                                Text(at, format: .dateTime.month().day().hour().minute()).font(.system(size: 11)).foregroundStyle(Theme.dim)
+                            }
+                        }
+                        Text(why).font(.system(size: 12)).foregroundStyle(fetch ? Theme.accent : Color(red: 1, green: 0.55, blue: 0.5))
+                            .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.dim)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Button { confirmJob = model } label: {
+                Image(systemName: "trash").font(.system(size: 14)).foregroundStyle(Theme.dim).frame(width: 32, height: 32)
+            }
+            .buttonStyle(.plain)
+        }
+        .foregroundStyle(.white)
+        .padding(10)
+        .background(Theme.chip, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private func workCard(_ item: ReelWork) -> some View {

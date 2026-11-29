@@ -447,6 +447,7 @@ struct HFClient: Sendable {
             }
             // 403 不一定是没钱：也可能是这个型号你的账户还不能用（比如要先验证邮箱）。原话照登。
             return "Higgsfield 拒绝了这次请求（403）：\(detail.isEmpty ? "没有说原因" : detail)"
+        case 404 where detail.lowercased().contains("request"): return "Higgsfield 上找不到这个任务了（可能已经过期），这一段只能重新生成。"
         case 404: return "Higgsfield 上找不到这个模型，或者你的账户不能用它：\(detail)"
         case 423, 503: return "这个模型暂时不可用，过一会儿再试。"
         case 429: return "Higgsfield 排队的任务太多了，等一会儿再试。"

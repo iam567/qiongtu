@@ -22,6 +22,7 @@ struct ReelView: View {
     @State private var focus: Focus = .auto
     private enum Focus: Equatable { case auto, photo(UUID), video(UUID) }
     @State private var showSettings = false
+    @State private var showSuno = false
     @State private var toast: String?
     private let hf = HFSettings.shared
 
@@ -373,6 +374,7 @@ struct ReelView: View {
                     durationSlider
                 }
             }
+            musicSection
             if let options = model.hfModel.resolutionOptions {
                 ReelSection(title: "清晰度") {
                     ReelSegmented(options: options.values.map { .init(value: $0, title: HFModel.resolutionTitle($0), detail: ReelModel.money(model.resolutionEstimates[$0])) },
@@ -424,6 +426,7 @@ struct ReelView: View {
     /// 进度一句话：只出一条时说排队还是在生成，分段的说完成了几段。
     private var progressText: String {
         if model.planning { return "\(model.director.title)在设计镜头" }
+        if model.scoring { return "Suno 在配乐" }
         if model.stitching { return "正在拼接" }
         if model.isSingle, let seg = model.segments.first {
             switch seg.status {
@@ -755,6 +758,59 @@ struct ReelView: View {
             }
         }
         .disabled(model.running)
+    }
+
+    /// 背景音乐（Suno）：开关、方向、重新配乐。
+    @ViewBuilder
+    private var musicSection: some View {
+        ReelSection(title: "背景音乐", trailing: Suno.isConfigured ? (model.musicOn ? "Suno 配乐" : "不配") : nil) {
+            if !Suno.isConfigured {
+                Button { showSuno = true } label: {
+                    Label("填 Suno 的 API Key", systemImage: "music.note")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.black)
+                        .frame(maxWidth: .infinity, minHeight: 38)
+                        .background(Theme.accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            } else {
+                HScroll {
+                    HRow(spacing: 8) {
+                        Chip(title: "不配", symbol: "speaker.slash", selected: !model.musicOn) {
+                            guard model.musicOn else { return }
+                            model.musicOn = false
+                            model.applyMusicChoice()
+                        }
+                        ForEach(MusicStyle.allCases) { style in
+                            Chip(title: style.title, symbol: style == .auto ? "music.note" : nil, selected: model.musicOn && model.musicStyle == style) {
+                                let turnOn = !model.musicOn
+                                if model.musicStyle != style {
+                                    // 换了方向：之前做好的音乐不算数，下次重新作曲。
+                                    model.musicStyle = style
+                                    model.musicBrief = nil
+                                    model.musicFile = nil
+                                }
+                                model.musicOn = true
+                                if turnOn, model.musicFile != nil { model.applyMusicChoice() }
+                            }
+                        }
+                    }
+                }
+                if model.musicOn, model.output != nil, !model.running, !model.stitching {
+                    Button { model.rescore() } label: {
+                        Label(model.musicFile == nil ? "配上音乐" : "重新配乐", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity, minHeight: 36)
+                            .background(Theme.chip, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(alignment: .topTrailing) { CornerBadge(text: "AI").offset(x: -6, y: -5) }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .disabled(model.running)
+        .sheet(isPresented: $showSuno, onDismiss: { if Suno.isConfigured { model.musicOn = true } }) { NavigationStack { SunoSettingsView() } }
     }
 
     /// 意境开场的配音（MoodVoiceUI.swift）。

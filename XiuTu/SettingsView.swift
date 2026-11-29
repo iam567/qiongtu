@@ -72,6 +72,17 @@ struct SettingsView: View {
                         }
                     }
                     NavigationLink {
+                        SunoSettingsView()
+                    } label: {
+                        HStack {
+                            Text("Suno 背景音乐")
+                            Spacer()
+                            Text(Suno.isConfigured ? "已填 Key" : "未填 Key")
+                                .font(.caption)
+                                .foregroundStyle(Suno.isConfigured ? Color.green : Theme.dim)
+                        }
+                    }
+                    NavigationLink {
                         HeyGenSettingsView()
                     } label: {
                         HStack {

@@ -53,6 +53,16 @@ final class ReelCenter {
 
     func job(_ id: UUID) -> ReelModel? { jobs.first { $0.id == id } }
 
+    /// 交给后台、没在跑、也还没出成片的（失败了、上次没存下进度的）。
+    var unfinished: [ReelModel] { jobs.filter { !$0.running && !$0.stitching && $0.output == nil } }
+
+    /// 删掉一条任务（连草稿文件夹一起）。
+    func remove(_ m: ReelModel) {
+        m.cancelAll()
+        jobs.removeAll { $0.id == m.id }
+        try? FileManager.default.removeItem(at: ReelModel.draftRoot(m.kind).appendingPathComponent(m.id.uuidString))
+    }
+
     /// 正在生成（或拼接）的。
     var running: [ReelModel] { jobs.filter { $0.running || $0.stitching } }
 
@@ -71,7 +81,8 @@ final class ReelCenter {
             for draft in drafts where !draft.submitted && !draft.hasContent {
                 try? FileManager.default.removeItem(at: ReelModel.draftRoot(kind).appendingPathComponent(draft.id.uuidString))
             }
-            for draft in drafts where draft.submitted && draft.pending && !jobs.contains(where: { $0.id == draft.id }) {
+            // 交给后台、还没出成片的都接回来：还在等的接着等，卡住 / 失败的放进"没做完"让人看到。
+            for draft in drafts where draft.submitted && (draft.pending || !draft.finished) && !jobs.contains(where: { $0.id == draft.id }) {
                 let m = ReelModel(kind: kind, id: draft.id)
                 m.restoreDraft()
                 // 上次断网没交出去的段：打开就自动重新生成（没扣过钱）。

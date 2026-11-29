@@ -266,6 +266,15 @@ final class ReelModel {
     /// 语速（0.7–1.5 倍，不变调）。
     var moodSpeed = 1.0
 
+    /// 背景音乐（Suno）：开不开、什么方向；导演写的配乐要求、做好的音乐、没配乐的成片（重新配乐用）。
+    var musicOn = Suno.isConfigured
+    var musicStyle: MusicStyle = .auto
+    var musicBrief: String?
+    var musicFile: String?
+    var bareOutput: String?
+    /// 正在配乐（进度文字用）。
+    var scoring = false
+
     /// 大师重拍：哪位导演、什么电影机。
     var director: ShotDirector = .wongKarWai
     var camera: CinemaCamera = .auto
@@ -362,6 +371,7 @@ final class ReelModel {
         var dream: [String]?
         var model: String?
         var mood: [String]?
+        var music: [String]?
     }
 
     /// 草稿文件夹里的一条任务的概况（启动时用来找后台任务和没做完的草稿）。
@@ -373,6 +383,8 @@ final class ReelModel {
         let pending: Bool
         /// 有没有放进东西（照片、视频、文字）。
         let hasContent: Bool
+        /// 已经出了成片（或收进了作品库）。
+        let finished: Bool
     }
 
     nonisolated static func drafts(_ kind: ReelKind) -> [DraftInfo] {
@@ -387,7 +399,8 @@ final class ReelModel {
             let pending = d.segments.contains { ($0.statusURL != nil && $0.clip == nil && ($0.status != "failed" || $0.retrievable == true))
                 || ($0.status == "failed" && $0.offline == true) }
             return DraftInfo(id: id, saved: d.saved, submitted: d.submitted ?? (pending || d.output != nil), pending: pending,
-                             hasContent: !d.photos.isEmpty || !d.videos.isEmpty || !d.text.isEmpty)
+                             hasContent: !d.photos.isEmpty || !d.videos.isEmpty || !d.text.isEmpty,
+                             finished: d.output != nil || d.libraryID != nil)
         }
         .sorted { $0.saved > $1.saved }
     }
@@ -429,7 +442,7 @@ final class ReelModel {
         let film = "\(filmMode)|\(shotPlan?.title ?? "")|\(shotPlan?.shots.count ?? 0)"
         let media = photos.map(\.url.lastPathComponent).joined(separator: ",") + "|" + videos.map(\.url.lastPathComponent).joined(separator: ",")
         let dream = [dreamStyle.rawValue, dreamAnime.rawValue, String(dreamLight), String(dreamScenery), String(dreamEffects)].joined(separator: ",")
-        let mood = [moodVoice.rawValue, moodHeyGen?.id ?? "", String(moodSpeed), moodTone.rawValue, moodLanguage.rawValue, String(moodSubtitles), String(shotPlan?.lines?.count ?? 0)].joined(separator: ",")
+        let mood = [String(musicOn), musicStyle.rawValue, musicFile ?? "", moodVoice.rawValue, moodHeyGen?.id ?? "", String(moodSpeed), moodTone.rawValue, moodLanguage.rawValue, String(moodSubtitles), String(shotPlan?.lines?.count ?? 0)].joined(separator: ",")
         let choices = [motion.rawValue, aspect.rawValue, String(seconds), director.rawValue, camera.rawValue, dream, mood].joined(separator: ",")
         let out = output?.lastPathComponent ?? ""
         return [String(submitted), film, media, text, choices, segs, out].joined(separator: "|")
@@ -471,7 +484,8 @@ final class ReelModel {
                       model: pinnedModel,
                       mood: [moodVoice.rawValue, moodTone.rawValue, moodLanguage.rawValue, moodSubtitles ? "1" : "0",
                              moodHeyGen.flatMap { try? JSONEncoder().encode($0) }.flatMap { String(data: $0, encoding: .utf8) } ?? "",
-                             String(moodSpeed)])
+                             String(moodSpeed)],
+                      music: [musicOn ? "1" : "0", musicStyle.rawValue, musicBrief ?? "", musicFile ?? "", bareOutput ?? ""])
         guard let data = try? JSONEncoder().encode(d) else { return }
         try? data.write(to: folder.appendingPathComponent("draft.json"), options: .atomic)
     }
@@ -499,6 +513,13 @@ final class ReelModel {
         pinnedModel = d.model
         shotPlan = d.plan
         filmMode = d.filmMode ?? true
+        if let music = d.music, music.count == 5 {
+            musicOn = music[0] == "1"
+            musicStyle = MusicStyle(rawValue: music[1]) ?? .auto
+            musicBrief = music[2].isEmpty ? nil : music[2]
+            musicFile = music[3].isEmpty ? nil : music[3]
+            bareOutput = music[4].isEmpty ? nil : music[4]
+        }
         if let mood = d.mood, mood.count >= 4 {
             moodVoice = MoodVoice.from(mood[0])
             moodSpeed = mood.count > 5 ? (Double(mood[5]) ?? 1) : 1
@@ -601,8 +622,11 @@ final class ReelModel {
             guard !Task.isCancelled else { return }
             self.running = false
             if self.isSingle {
-                self.output = self.segments.first?.clip
-                if let out = self.output { await self.archive(out) }
+                if let clip = self.segments.first?.clip {
+                    let final = await self.scored(clip)
+                    self.output = final
+                    await self.archive(final)
+                }
             } else {
                 await self.stitch()
             }
@@ -1263,6 +1287,88 @@ final class ReelModel {
         Task { await stitch() }
     }
 
+    // MARK: 背景音乐
+
+    /// 成片配上 Suno 的背景音乐（导演看画面定方向）。配不出来就用原来的，并说原因。
+    /// 做过的音乐留着：剪辑后重新拼接不再花钱，"重新配乐"才重新作曲。
+    private func scored(_ video: URL) async -> URL {
+        bareOutput = video.lastPathComponent
+        guard musicOn, Suno.isConfigured else { return video }
+        scoring = true
+        stitching = true
+        defer {
+            scoring = false
+            stitching = false
+        }
+        do {
+            let length = (try? await AVURLAsset(url: video).load(.duration).seconds) ?? Double(seconds)
+            var music = musicFile.map { folder.appendingPathComponent($0) }
+            let longEnough: Bool
+            if let m = music, FileManager.default.fileExists(atPath: m.path) {
+                longEnough = ((try? await AVURLAsset(url: m).load(.duration).seconds) ?? 0) >= length - 1
+            } else {
+                longEnough = false
+            }
+            if !longEnough {
+                let brief: String
+                if let known = musicBrief {
+                    brief = known
+                } else {
+                    brief = await ReelMusic.describe(video: video, director: (kind == .masterShot || kind == .moodOpening) ? director : nil,
+                                                     kind: kind, style: musicStyle,
+                                                     idea: shotPlan?.logline ?? text.trimmingCharacters(in: .whitespacesAndNewlines))
+                }
+                musicBrief = brief
+                let dest = folder.appendingPathComponent("music-\(Int(Date().timeIntervalSince1970)).mp3")
+                try await Suno.compose(style: brief, title: "\(kind.title) \(director.title)", seconds: length, to: dest)
+                musicFile = dest.lastPathComponent
+                music = dest
+            }
+            guard let music else { return video }
+            let out = folder.appendingPathComponent("配乐 \(Int(Date().timeIntervalSince1970)).mp4")
+            try await ReelMusic.mix(video: video, music: music, keepVoice: kind == .moodOpening, to: out)
+            saveDraftNow()
+            return out
+        } catch {
+            note = (note.map { $0 + "\n" } ?? "") + "背景音乐没配上，先给你没有音乐的版本。原因：\(error.localizedDescription)"
+            return video
+        }
+    }
+
+    /// 重新配乐：换一首（会再花 Suno 的积分），用没配乐的那版重新混。
+    func rescore() {
+        guard !running, !stitching, let bare = bareOutput.map({ folder.appendingPathComponent($0) }),
+              FileManager.default.fileExists(atPath: bare.path) else { return }
+        musicFile = nil
+        musicBrief = nil
+        note = nil
+        started = Date()
+        Task {
+            let final = await scored(bare)
+            output = final
+            await archive(final)
+        }
+    }
+
+    /// 关掉 / 打开配乐后：用没配乐的那版重新出（打开时用已经做好的音乐，不重新花钱）。
+    func applyMusicChoice() {
+        guard !running, !stitching, let bare = bareOutput.map({ folder.appendingPathComponent($0) }),
+              FileManager.default.fileExists(atPath: bare.path), output != nil else { return }
+        Task {
+            let final = await scored(bare)
+            output = final
+            await archive(final)
+        }
+    }
+
+    /// 删除任务时：什么都停掉。
+    func cancelAll() {
+        task?.cancel()
+        task = nil
+        running = false
+        stitching = false
+    }
+
     func stop() {
         task?.cancel()
         task = nil
@@ -1413,8 +1519,9 @@ final class ReelModel {
                 // 原视频的声音接回来（生成的视频没有声音时）。
                 if let sourceFile { await Self.keepAudio(from: sourceFile, into: dest) }
                 self.finished(id, clip: dest, cost: cost)
-                self.output = dest
-                await self.archive(dest)
+                let final = await self.scored(dest)
+                self.output = final
+                await self.archive(final)
                 self.selectedSegment = nil
             } catch is CancellationError {
             } catch {
@@ -1632,6 +1739,7 @@ final class ReelModel {
                     note = (note.map { $0 + "\n" } ?? "") + "独白配音没做出来，先给你没有配音的版本。原因：\(error.localizedDescription)"
                 }
             }
+            final = await scored(final)
             output = final
             selectedSegment = nil
             await archive(final)
