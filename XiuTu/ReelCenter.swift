@@ -80,6 +80,11 @@ final class ReelCenter {
         jobs.sort { ($0.submittedAt ?? .distantPast) > ($1.submittedAt ?? .distantPast) }
     }
 
+    /// 回到前台：断网没取回来的接着取。
+    func retryFetches() {
+        for job in jobs { job.retryFetches() }
+    }
+
     /// 第一次生成时问一下能不能发通知。
     static func askNotifications() {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }

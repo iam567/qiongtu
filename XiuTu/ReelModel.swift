@@ -221,6 +221,8 @@ final class ReelModel {
         var excluded = false
         /// 已经提交给 Higgsfield 的任务（退出再进来可以接着等）。
         var statusURL: String?
+        /// 失败了，但 Higgsfield 那边已经做了/在做：能接着取回来，不用重新提交、不再扣钱。
+        var retrievable = false
         /// 重新导演：这一段拍分镜里的哪几个镜头。
         var shots: [Int] = []
         /// 这一段用的是哪两张照片（调顺序时没变的段可以留着不重做）。
@@ -314,6 +316,7 @@ final class ReelModel {
             var excluded: Bool
             var statusURL: String?
             var shots: [Int]?
+            var retrievable: Bool?
         }
         var photos: [String]
         var videos: [String]
@@ -355,7 +358,8 @@ final class ReelModel {
             guard let id = UUID(uuidString: dir.lastPathComponent),
                   let data = try? Data(contentsOf: dir.appendingPathComponent("draft.json")),
                   let d = try? JSONDecoder().decode(Draft.self, from: data) else { return nil }
-            let pending = d.segments.contains { $0.statusURL != nil && $0.clip == nil && $0.status != "failed" }
+            // 还在等的，或者断网没取回来的（能接着取）。
+            let pending = d.segments.contains { $0.statusURL != nil && $0.clip == nil && ($0.status != "failed" || $0.retrievable == true) }
             return DraftInfo(id: id, saved: d.saved, submitted: d.submitted ?? (pending || d.output != nil), pending: pending,
                              hasContent: !d.photos.isEmpty || !d.videos.isEmpty || !d.text.isEmpty)
         }
@@ -428,7 +432,8 @@ final class ReelModel {
     private func writeDraft() {
         let segs = segments.map { s in
             Draft.Seg(first: s.first, last: s.last, motion: s.motion.rawValue, status: "\(s.status)", clip: s.clip?.lastPathComponent,
-                      error: s.error, cost: s.cost, excluded: s.excluded, statusURL: s.statusURL, shots: s.shots)
+                      error: s.error, cost: s.cost, excluded: s.excluded, statusURL: s.statusURL, shots: s.shots,
+                      retrievable: s.retrievable)
         }
         let d = Draft(photos: photos.map(\.url.lastPathComponent), videos: videos.map(\.url.lastPathComponent), text: text,
                       motion: motion.rawValue, aspect: aspect.rawValue, seconds: seconds, segments: segs,
@@ -483,8 +488,14 @@ final class ReelModel {
             seg.excluded = s.excluded
             seg.statusURL = s.statusURL
             seg.shots = s.shots ?? []
+            seg.retrievable = s.retrievable ?? false
             if seg.clip != nil {
                 seg.status = .done
+            } else if s.status == "failed", seg.retrievable, seg.statusURL != nil {
+                // 上次是断网没取回来：打开就接着取（不再扣钱）。
+                seg.status = .queued
+                seg.retrievable = false
+                seg.error = nil
             } else if s.status == "failed" {
                 seg.status = .failed
             } else if seg.statusURL != nil {
@@ -533,16 +544,16 @@ final class ReelModel {
                     group.addTask { [weak self] in
                         do {
                             let video = try await client.wait(statusURL, progress: mark)
-                            let (tmp, _) = try await URLSession.shared.download(from: video)
-                            try? FileManager.default.removeItem(at: dest)
-                            try FileManager.default.moveItem(at: tmp, to: dest)
+                            try await client.download(video, to: dest)
                             await self?.finished(id, clip: dest, cost: seg.cost)
                         } catch is CancellationError {
                         } catch {
+                            let (text, keep) = Self.explain(error, submitted: true)
                             await self?.update(id) {
                                 $0.status = .failed
-                                $0.error = "上次没等完的这一段取不回来了（\(error.localizedDescription)），可以重新生成"
-                                $0.statusURL = nil
+                                $0.error = text
+                                $0.retrievable = keep
+                                if !keep { $0.statusURL = nil }
                             }
                         }
                     }
@@ -841,27 +852,31 @@ final class ReelModel {
                     }
                     group.addTask { [weak self] in
                         for attempt in 1...2 {
+                            // 交出去以后（已经扣钱）出错只接着取，不再重新提交。
+                            var sent = false
                             do {
                                 let cost = await client.estimate(model.id, body)
                                 let status = try await client.submit(model.id, body)
+                                sent = true
                                 await self?.update(id) {
                                     $0.status = .queued
                                     $0.statusURL = status
+                                    $0.cost = cost
                                 }
                                 let video = try await client.wait(status, progress: mark)
-                                let (tmp, _) = try await URLSession.shared.download(from: video)
-                                try? FileManager.default.removeItem(at: dest)
-                                try FileManager.default.moveItem(at: tmp, to: dest)
+                                try await client.download(video, to: dest)
                                 await self?.finished(id, clip: dest, cost: cost)
                                 return
                             } catch is CancellationError {
                                 return
-                            } catch let error as HFClient.Failure where attempt == 1 && (error.transient || error.generationFailed) {
+                            } catch let error as HFClient.Failure where attempt == 1 && (error.generationFailed || (!sent && error.transient)) {
                                 continue
                             } catch {
+                                let (text, keep) = ReelModel.explain(error, submitted: sent)
                                 await self?.update(id) {
                                     $0.status = .failed
-                                    $0.error = error.localizedDescription
+                                    $0.error = text
+                                    $0.retrievable = keep
                                 }
                                 return
                             }
@@ -1125,6 +1140,13 @@ final class ReelModel {
     /// 重新生成某一段（其余的不动），可以换一种运镜，然后重新拼。
     func redo(_ id: UUID, motion: ReelMotion? = nil) {
         guard !running, let i = segments.firstIndex(where: { $0.id == id }) else { return }
+        // 断网没取回来的：接着取，不重新生成（不再扣钱）。
+        if motion == nil, segments[i].retrievable, segments[i].statusURL != nil {
+            segments[i].excluded = false
+            retryFetches()
+            return
+        }
+        segments[i].retrievable = false
         if let motion, motion != .auto { segments[i].motion = motion }
         segments[i].excluded = false
         segments[i].status = .pending
@@ -1226,27 +1248,31 @@ final class ReelModel {
                     group.addTask { [weak self] in
                         // 服务器出错或生成失败（不扣费）：自动再生成一次。
                         for attempt in 1...2 {
+                            // 交出去以后（已经扣钱）出错只接着取，不再重新提交。
+                            var sent = false
                             do {
                                 let cost = await client.estimate(model.id, body)
                                 let status = try await client.submit(model.id, body)
+                                sent = true
                                 await self?.update(id) {
                                     $0.status = .queued
                                     $0.statusURL = status
+                                    $0.cost = cost
                                 }
                                 let video = try await client.wait(status, progress: mark)
-                                let (tmp, _) = try await URLSession.shared.download(from: video)
-                                try? FileManager.default.removeItem(at: dest)
-                                try FileManager.default.moveItem(at: tmp, to: dest)
+                                try await client.download(video, to: dest)
                                 await self?.finished(id, clip: dest, cost: cost)
                                 return
                             } catch is CancellationError {
                                 return
-                            } catch let error as HFClient.Failure where attempt == 1 && (error.transient || error.generationFailed) {
+                            } catch let error as HFClient.Failure where attempt == 1 && (error.generationFailed || (!sent && error.transient)) {
                                 continue
                             } catch {
+                                let (text, keep) = ReelModel.explain(error, submitted: sent)
                                 await self?.update(id) {
                                     $0.status = .failed
-                                    $0.error = error.localizedDescription
+                                    $0.error = text
+                                    $0.retrievable = keep
                                 }
                                 return
                             }
@@ -1271,6 +1297,7 @@ final class ReelModel {
         let dest = folder.appendingPathComponent("\(id.uuidString).mp4")
         task = Task { [weak self] in
             guard let self else { return }
+            var sent = false
             do {
                 self.update(id) { $0.status = .uploading }
                 var imageURLs: [String] = [], videoURLs: [String] = []
@@ -1300,17 +1327,17 @@ final class ReelModel {
                 let body = self.body(seg, first: nil, last: nil, images: Array(imageURLs.prefix(model.maxImages)), videos: videoURLs, source: sourceURL)
                 let cost = await client.estimate(model.id, body)
                 let status = try await client.submit(model.id, body)
+                sent = true
                 self.update(id) {
                     $0.status = .queued
                     $0.statusURL = status
+                    $0.cost = cost
                 }
                 let mark: @Sendable (String) async -> Void = { [weak self] state in
                     await self?.update(id) { $0.status = state == "in_progress" ? .running : .queued }
                 }
                 let video = try await client.wait(status, progress: mark)
-                let (tmp, _) = try await URLSession.shared.download(from: video)
-                try? FileManager.default.removeItem(at: dest)
-                try FileManager.default.moveItem(at: tmp, to: dest)
+                try await client.download(video, to: dest)
                 // 原视频的声音接回来（生成的视频没有声音时）。
                 if let sourceFile { await Self.keepAudio(from: sourceFile, into: dest) }
                 self.finished(id, clip: dest, cost: cost)
@@ -1320,8 +1347,8 @@ final class ReelModel {
             } catch is CancellationError {
             } catch {
                 if !Task.isCancelled {
-                    self.fail([0], error)
-                    ReelCenter.notify("\(self.kind.title)没生成出来", error.localizedDescription)
+                    self.fail([0], error, submitted: sent)
+                    ReelCenter.notify("\(self.kind.title)没生成出来", Self.explain(error, submitted: sent).text)
                 }
             }
             self.running = false
@@ -1403,12 +1430,50 @@ final class ReelModel {
         if selectedSegment == nil { selectedSegment = id }
     }
 
-    private func fail(_ indices: [Int], _ error: Error) {
+    private func fail(_ indices: [Int], _ error: Error, submitted: Bool = false) {
+        let (text, keep) = Self.explain(error, submitted: submitted)
         for i in indices {
             segments[i].status = .failed
-            segments[i].error = error.localizedDescription
+            segments[i].error = text
+            segments[i].retrievable = keep
         }
-        self.error = error.localizedDescription
+        self.error = text
+    }
+
+    /// 失败原因说清楚：哪一步、为什么、花没花钱。
+    /// retrievable = Higgsfield 已经收下在做（已扣钱），只是没取回来：接着取就行，不用重新生成。
+    nonisolated static func explain(_ error: Error, submitted: Bool) -> (text: String, retrievable: Bool) {
+        if let e = error as? URLError {
+            let why: String
+            switch e.code {
+            case .networkConnectionLost: why = "网络断了（信号不好，或者 App 在后台待太久，手机把网络断开了）"
+            case .notConnectedToInternet: why = "手机没有联网"
+            case .timedOut: why = "网络太慢，等太久超时了"
+            case .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed: why = "连不上 Higgsfield 的服务器"
+            case .secureConnectionFailed, .serverCertificateUntrusted: why = "和 Higgsfield 的加密连接没建起来（网络或代理有问题）"
+            case .dataNotAllowed, .internationalRoamingOff: why = "蜂窝网络不让这个 App 上网"
+            default: why = "网络出错（\(e.localizedDescription)）"
+            }
+            if submitted {
+                return ("Higgsfield 已经收下这一段在做了，把视频取回来时\(why)。点“重新取回”接着取，不会再扣钱。", true)
+            }
+            return ("上传素材、提交给 Higgsfield 时\(why)。还没开始生成，没有扣钱，可以直接重新生成。", false)
+        }
+        if let f = error as? HFClient.Failure { return (f.text, submitted && f.stillRunning) }
+        return (error.localizedDescription, false)
+    }
+
+    /// 回到前台：断网没取回来的段接着取。
+    func retryFetches() {
+        guard !running, segments.contains(where: { $0.retrievable && $0.statusURL != nil && $0.status == .failed }) else { return }
+        for i in segments.indices where segments[i].retrievable && segments[i].statusURL != nil && segments[i].status == .failed {
+            segments[i].status = .queued
+            segments[i].retrievable = false
+            segments[i].error = nil
+        }
+        output = nil
+        error = nil
+        resumeWaiting()
     }
 
     /// 裁成要的画幅（尽量把画面重点留在中间），缩到合适大小，转成 JPEG。
@@ -1450,7 +1515,9 @@ final class ReelModel {
         let clips = segments.filter { !$0.excluded }.compactMap(\.clip)
         let failed = segments.enumerated().filter { $0.element.status == .failed && !$0.element.excluded }.map { $0.offset + 1 }
         let reason = segments.first { $0.status == .failed && !$0.excluded }?.error.map { "\n原因：" + $0 } ?? ""
-        note = failed.isEmpty ? nil : "第 \(failed.map(String.init).joined(separator: "、")) 段没生成出来，整条里先跳过了，可以单独重新生成" + reason
+        let fetchable = segments.contains { $0.status == .failed && !$0.excluded && $0.retrievable }
+        note = failed.isEmpty ? nil : "第 \(failed.map(String.init).joined(separator: "、")) 段"
+            + (fetchable ? "没取回来，整条里先跳过了" : "没生成出来，整条里先跳过了，可以单独重新生成") + reason
         error = failed.isEmpty ? nil : error
         guard !clips.isEmpty else {
             output = nil

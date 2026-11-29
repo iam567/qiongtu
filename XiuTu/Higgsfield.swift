@@ -375,6 +375,8 @@ struct HFClient: Sendable {
         var status = 0
         /// 生成本身失败了（没有扣费），可以再试一次。
         var generationFailed = false
+        /// Higgsfield 那边还在做（只是这边没等到）：可以接着取，不用重新提交。
+        var stillRunning = false
         /// 参数校验报的每一条：哪个字段、什么问题（自动改参数用）。
         var fields: [HFFieldError] = []
         var errorDescription: String? { text }
@@ -559,7 +561,16 @@ struct HFClient: Sendable {
             try await Task.sleep(nanoseconds: UInt64((delay + jitter) * 1_000_000_000))
             delay = min(10, delay * 1.5)
         }
-        throw Failure(text: "等了 30 分钟还没生成好，先停下了。")
+        throw Failure(text: "Higgsfield 30 分钟还没做好，这边先不等了。它那边可能还在做，点“重新取回”接着等，不会再扣钱。", stillRunning: true)
+    }
+
+    /// 下载做好的视频：网络断了自动重试几次（这时候已经扣过钱了，千万别重新提交）。
+    func download(_ url: URL, to dest: URL) async throws {
+        try await retrying(6) {
+            let (tmp, _) = try await URLSession.shared.download(from: url)
+            try? FileManager.default.removeItem(at: dest)
+            try FileManager.default.moveItem(at: tmp, to: dest)
+        }
     }
 
     /// 取消还在排队的任务（已经开始的取消不了）。

@@ -4,6 +4,8 @@ import SwiftUI
 struct XiuTuApp: App {
     @UIApplicationDelegateAdaptor(MacAppDelegate.self) private var appDelegate
 
+    @Environment(\.scenePhase) private var scenePhase
+
     var body: some Scene {
         WindowGroup {
             Group {
@@ -17,6 +19,8 @@ struct XiuTuApp: App {
             .tint(Theme.accent)
             // 上次交给 Higgsfield、还没取回来的视频：一打开就接着等，做好了发通知。
             .task { ReelCenter.shared.resumeAll() }
+            // 切回 App：在后台被断网、没取回来的视频接着取（不会再扣钱）。
+            .onChange(of: scenePhase) { _, phase in if phase == .active { ReelCenter.shared.retryFetches() } }
         }
         .commands { MacCommands() }
     }

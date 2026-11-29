@@ -507,7 +507,9 @@ struct ReelView: View {
             guard !model.running else { return [] }
             var out: [(String, Color)] = []
             if let note = model.note { out.append((note, Theme.accent)) }
-            if let seg = model.currentSegment, seg.status == .failed, let why = seg.error { out.append(("这一段：\(why)", Color(red: 1, green: 0.45, blue: 0.4))) }
+            if let seg = model.currentSegment, seg.status == .failed, let why = seg.error, !(model.note ?? "").contains(why) {
+                out.append(("这一段：\(why)", Color(red: 1, green: 0.45, blue: 0.4)))
+            }
             if let error = model.error, model.note == nil { out.append((error, Color(red: 1, green: 0.45, blue: 0.4))) }
             return out
         }()
@@ -853,7 +855,7 @@ struct ReelView: View {
                     }
                 }
             }
-            Button("重新生成这一段") { model.redo(seg.id) }
+            Button(seg.retrievable && seg.status == .failed ? "重新取回这一段" : "重新生成这一段") { model.redo(seg.id) }
         }
         if kind == .montage, seg.status == .done {
             if index > 0 { Button("往前挪") { model.moveSegment(seg.id, by: -1) } }
@@ -966,14 +968,17 @@ struct ReelView: View {
                     }
                     .buttonStyle(.plain)
                 }
-                if !model.isSingle, let seg = model.currentSegment, seg.status == .done || seg.status == .failed {
+                if let seg = model.isSingle ? model.segments.first : model.currentSegment,
+                   seg.status == .failed && seg.retrievable || (!model.isSingle && (seg.status == .done || seg.status == .failed)) {
+                    // 断网没取回来的：接着取（不再扣钱）；其余的重新生成。
+                    let fetch = seg.status == .failed && seg.retrievable
                     Button { model.redo(seg.id) } label: {
-                        Text("重新生成这一段")
+                        Text(fetch ? "重新取回（不再扣钱）" : "重新生成这一段")
                             .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(fetch ? .black : .white)
                             .frame(maxWidth: .infinity, minHeight: 42)
-                            .background(Theme.chip, in: Theme.buttonShape)
-                            .overlay(alignment: .topTrailing) { CornerBadge(text: "AI").offset(x: -6, y: -5) }
+                            .background(fetch ? Theme.accent : Theme.chip, in: Theme.buttonShape)
+                            .overlay(alignment: .topTrailing) { if !fetch { CornerBadge(text: "AI").offset(x: -6, y: -5) } }
                     }
                     .buttonStyle(.plain)
                 }
