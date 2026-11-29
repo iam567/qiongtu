@@ -22,6 +22,8 @@ enum ReelKind: String, CaseIterable, Identifiable, Hashable {
     case masterShot
     /// 梦幻视频：构图运镜不变，变成新海诚动漫般通透高饱和的画面。
     case dreamVideo
+    /// 意境开场：照片、视频 + 唯美的内心独白（配音、字幕），剪成电影开头那样。
+    case moodOpening
 
     var id: String { rawValue }
 
@@ -33,13 +35,13 @@ enum ReelKind: String, CaseIterable, Identifiable, Hashable {
         var kinds: [ReelKind] { ReelKind.allCases.filter { $0.group == self } }
     }
 
-    var group: Group { self == .videoRemake || self == .masterShot || self == .dreamVideo ? .video : .image }
+    var group: Group { self == .videoRemake || self == .masterShot || self == .dreamVideo || self == .moodOpening ? .video : .image }
 
     /// 一次只出一条（不分段、不拼接）。
     var single: Bool { self == .reference || self == .text || self == .videoRemake || self == .dreamVideo }
 
     /// 用到参考视频。
-    var usesVideos: Bool { self == .reference || self == .videoRemake || self == .masterShot || self == .dreamVideo }
+    var usesVideos: Bool { self == .reference || self == .videoRemake || self == .masterShot || self == .dreamVideo || self == .moodOpening }
 
     var title: String {
         switch self {
@@ -51,12 +53,13 @@ enum ReelKind: String, CaseIterable, Identifiable, Hashable {
         case .videoRemake: return "视频翻拍"
         case .masterShot: return "名师镜头"
         case .dreamVideo: return "梦幻视频"
+        case .moodOpening: return "意境开场"
         }
     }
 
     var capability: HFCapability {
         switch self {
-        case .reference, .videoRemake: return .reference
+        case .reference, .videoRemake, .moodOpening: return .reference
         case .text: return .text
         case .masterShot, .dreamVideo: return .videoEdit
         default: return .frames
@@ -76,6 +79,7 @@ enum ReelKind: String, CaseIterable, Identifiable, Hashable {
         case .videoRemake: return "video.badge.waveform"
         case .masterShot: return "film"
         case .dreamVideo: return "wand.and.stars"
+        case .moodOpening: return "text.quote"
         }
     }
 
@@ -89,6 +93,7 @@ enum ReelKind: String, CaseIterable, Identifiable, Hashable {
         case .videoRemake: return "照着一段视频的运镜和动作重拍"
         case .masterShot: return "视频或照片，让名导演用电影机重拍"
         case .dreamVideo: return "手机视频变成新海诚动漫般的通透画面"
+        case .moodOpening: return "照片视频配上唯美独白，剪成电影开头"
         }
     }
 
@@ -97,7 +102,7 @@ enum ReelKind: String, CaseIterable, Identifiable, Hashable {
         case .montage: return 1
         case .transition, .beforeAfter: return 2
         case .reference, .text, .videoRemake, .masterShot: return 0
-        case .dreamVideo: return 0
+        case .dreamVideo, .moodOpening: return 0
         }
     }
 
@@ -248,6 +253,12 @@ final class ReelModel {
     var dreamScenery = false
     var dreamEffects = false
 
+    /// 意境开场：配音的声音、语气、语言，要不要字幕。
+    var moodVoice: MoodVoice = .marin
+    var moodTone: MoodTone = .gentle
+    var moodLanguage: MoodLanguage = .zh
+    var moodSubtitles = true
+
     /// 大师重拍：哪位导演、什么电影机。
     var director: ShotDirector = .wongKarWai
     var camera: CinemaCamera = .auto
@@ -291,6 +302,11 @@ final class ReelModel {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         // 名师镜头：默认 5 秒，有镜头感就行，不用长。
         if kind == .masterShot { seconds = 5 }
+        // 意境开场：默认 20 秒，岩井俊二那种安静的光。
+        if kind == .moodOpening {
+            seconds = 20
+            director = .iwai
+        }
     }
 
     // MARK: 草稿
@@ -337,6 +353,7 @@ final class ReelModel {
         var filmMode: Bool?
         var dream: [String]?
         var model: String?
+        var mood: [String]?
     }
 
     /// 草稿文件夹里的一条任务的概况（启动时用来找后台任务和没做完的草稿）。
@@ -403,7 +420,8 @@ final class ReelModel {
         let film = "\(filmMode)|\(shotPlan?.title ?? "")|\(shotPlan?.shots.count ?? 0)"
         let media = photos.map(\.url.lastPathComponent).joined(separator: ",") + "|" + videos.map(\.url.lastPathComponent).joined(separator: ",")
         let dream = [dreamStyle.rawValue, dreamAnime.rawValue, String(dreamLight), String(dreamScenery), String(dreamEffects)].joined(separator: ",")
-        let choices = [motion.rawValue, aspect.rawValue, String(seconds), director.rawValue, camera.rawValue, dream].joined(separator: ",")
+        let mood = [moodVoice.rawValue, moodTone.rawValue, moodLanguage.rawValue, String(moodSubtitles), String(shotPlan?.lines?.count ?? 0)].joined(separator: ",")
+        let choices = [motion.rawValue, aspect.rawValue, String(seconds), director.rawValue, camera.rawValue, dream, mood].joined(separator: ",")
         let out = output?.lastPathComponent ?? ""
         return [String(submitted), film, media, text, choices, segs, out].joined(separator: "|")
     }
@@ -441,7 +459,8 @@ final class ReelModel {
                       director: director.rawValue, camera: camera.rawValue, libraryID: libraryID,
                       submitted: submitted, submittedAt: submittedAt, plan: shotPlan, filmMode: filmMode,
                       dream: [dreamStyle.rawValue, dreamAnime.rawValue, dreamLight ? "1" : "0", dreamScenery ? "1" : "0", dreamEffects ? "1" : "0"],
-                      model: pinnedModel)
+                      model: pinnedModel,
+                      mood: [moodVoice.rawValue, moodTone.rawValue, moodLanguage.rawValue, moodSubtitles ? "1" : "0"])
         guard let data = try? JSONEncoder().encode(d) else { return }
         try? data.write(to: folder.appendingPathComponent("draft.json"), options: .atomic)
     }
@@ -469,6 +488,12 @@ final class ReelModel {
         pinnedModel = d.model
         shotPlan = d.plan
         filmMode = d.filmMode ?? true
+        if let mood = d.mood, mood.count == 4 {
+            moodVoice = MoodVoice(rawValue: mood[0]) ?? .marin
+            moodTone = MoodTone(rawValue: mood[1]) ?? .gentle
+            moodLanguage = MoodLanguage(rawValue: mood[2]) ?? .zh
+            moodSubtitles = mood[3] == "1"
+        }
         if let dream = d.dream, dream.count == 5 {
             dreamStyle = DreamStyle(rawValue: dream[0]) ?? .shinkai
             dreamAnime = DreamAnime(rawValue: dream[1]) ?? .balanced
@@ -579,7 +604,7 @@ final class ReelModel {
 
     /// 名师镜头·重新导演（默认）：AI 写分镜、按分镜重新拍成短片。false = 只调影调。
     var filmMode = true
-    var isFilm: Bool { kind == .masterShot && filmMode }
+    var isFilm: Bool { (kind == .masterShot && filmMode) || kind == .moodOpening }
     /// 分镜。
     var shotPlan: ShotPlan?
     var planning = false
@@ -611,6 +636,10 @@ final class ReelModel {
         if kind == .videoRemake, m.videosField == nil || m.maxVideos == 0 { return "\(m.title) 不能用视频参考，视频翻拍要换一个模型。" }
         if isFilm, m.imagesField == nil || m.needsVideo { return "\(m.title) 不能按分镜拍，换一个模型。" }
         if kind == .dreamVideo { return nil }
+        if kind == .moodOpening {
+            if !AISettings.shared.isConfigured(.openai) { return "独白和配音要用 OpenAI：先在设置里填 OpenAI 的 Key。" }
+            return nil
+        }
         if kind == .masterShot {
             if !videos.isEmpty, photos.count > m.maxImages { return "\(m.title) 最多 \(m.maxImages) 张参考图。" }
             return nil
@@ -630,7 +659,7 @@ final class ReelModel {
         case .reference: return (!photos.isEmpty || !videos.isEmpty) && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .text: return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .videoRemake, .dreamVideo: return !videos.isEmpty
-        case .masterShot: return !videos.isEmpty || !photos.isEmpty
+        case .masterShot, .moodOpening: return !videos.isEmpty || !photos.isEmpty
         default: return photos.count >= kind.minPhotos
         }
     }
@@ -654,6 +683,7 @@ final class ReelModel {
     /// 滑动条能选几秒：改视频时是"截取前几秒"，其余是成片（每段）多长。
     var secondsRange: ClosedRange<Int> {
         let m = hfModel
+        if kind == .moodOpening { return 10...60 }
         if isFilm { return 4...60 }
         if trimsSource {
             let top = min(m.maxInput, Int((videoLength ?? Double(m.maxInput)).rounded(.down)))
@@ -711,7 +741,7 @@ final class ReelModel {
         // 名师镜头、梦幻视频只改一段视频：新加的换掉原来的。
         let one = kind == .masterShot || kind == .dreamVideo
         if one, !urls.isEmpty { videos = [] }
-        for source in urls.prefix(one ? 1 : 10) where videos.count < 10 {
+        for source in urls.prefix(one ? 1 : 10) where videos.count < (kind == .moodOpening ? 6 : 10) {
             let url = source.path.hasPrefix(folder.path) ? source : (copyIn(source) ?? source)
             let clip = Photo(url: url)
             videos.append(clip)
@@ -780,6 +810,8 @@ final class ReelModel {
 
     /// 关键帧：有视频从视频里抽，只有照片就用照片。
     private func filmFrames() async -> [CGImage] {
+        // 意境开场：每个素材一帧（照片在前、视频在后），镜头按编号用。
+        if kind == .moodOpening { return await MoodOpening.frames(photos: photos.map(\.url), videos: videos.map(\.url)) }
         if let video = videos.first { return await DirectorFilm.keyframes(video.url) }
         return photos.prefix(4).compactMap { p in
             guard let src = CGImageSourceCreateWithURL(p.url as CFURL, nil) else { return nil }
@@ -796,6 +828,15 @@ final class ReelModel {
         planning = true
         defer { planning = false }
         let frames = await filmFrames()
+        if kind == .moodOpening {
+            shotPlan = await MoodOpening.plan(director: director, camera: camera, seconds: seconds, aspect: aspect, extra: text,
+                                              language: moodLanguage, sheet: MoodOpening.sheet(frames), count: frames.count,
+                                              minShot: moodMinShot)
+            filmRefs = []
+            segments = []
+            output = nil
+            return
+        }
         let sheet = DirectorFilm.contactSheet(frames)
         // 本机先看有没有人（不花钱）：没有人就当空镜拍。
         let people = await Task.detached(priority: .userInitiated) { frames.contains { MasterCompose.hasPerson(in: $0) } }.value
@@ -805,6 +846,9 @@ final class ReelModel {
         segments = []
         output = nil
     }
+
+    /// 意境开场每个镜头单独拍：至少 3 秒，也不能比模型最短的还短。
+    var moodMinShot: Int { max(3, hfModel.minSeconds) }
 
     /// 片长、画幅改了：原来的分镜不要了（生成时或点按钮时按新的重写）。
     func dropPlan() {
@@ -841,11 +885,14 @@ final class ReelModel {
                 return
             }
             let refs = self.filmRefs
+            let mood = self.kind == .moodOpening
             await withTaskGroup(of: Void.self) { group in
                 for i in indices {
                     let seg = self.segments[i], id = seg.id
+                    // 意境开场：这个镜头只拿它自己的素材当参考。
+                    let own = mood ? seg.shots.compactMap { plan.shots[$0].source }.map { refs[min(max($0 - 1, 0), refs.count - 1)] } : refs
                     let body = DirectorFilm.body(model: model, plan: plan, shots: seg.shots, director: director, camera: camera,
-                                                 references: refs, aspect: aspect, resolution: resolution)
+                                                 references: own.isEmpty ? refs : own, aspect: aspect, resolution: resolution)
                     let dest = self.folder.appendingPathComponent("\(id.uuidString).mp4")
                     let mark: @Sendable (String) async -> Void = { [weak self] state in
                         await self?.update(id) { $0.status = state == "in_progress" ? .running : .queued }
@@ -967,7 +1014,7 @@ final class ReelModel {
             }
         case .reference, .text, .videoRemake, .dreamVideo:
             return [Segment(first: 0, last: nil, motion: motion)]
-        case .masterShot:
+        case .masterShot, .moodOpening:
             if isFilm {
                 guard let p = self.shotPlan else { return [Segment(first: 0, last: nil, motion: .auto)] }
                 return DirectorFilm.chunks(p, model: hfModel).map { group in
@@ -992,6 +1039,9 @@ final class ReelModel {
             return "Create one continuous, smooth cinematic shot that starts exactly on the first frame and ends exactly on the last frame. Camera movement: \(s.motion.english). The move from the first scene to the second must feel seamless, like a single real camera move — no hard cut, no fade. \(keep)"
         case .montage:
             return "Bring this photo to life as a short cinematic video clip. Camera movement: \(s.motion.english). Add subtle natural motion in the scene (hair, fabric, water, leaves, clouds, light). \(keep)"
+        case .moodOpening:
+            // 按分镜拍（DirectorFilm.body），这里用不到。
+            return text
         case .dreamVideo:
             return DreamVideo.prompt(style: dreamStyle, anime: dreamAnime, light: dreamLight, scenery: dreamScenery, effects: dreamEffects, extra: text,
                                      asReference: hfModel.sourceField == nil)
@@ -1046,12 +1096,14 @@ final class ReelModel {
         guard let client = hf.client, unsupported == nil else { estimate = nil; return }
         switch kind {
         case .text: break
-        case .reference, .videoRemake, .masterShot, .dreamVideo: guard !photos.isEmpty || !videos.isEmpty else { estimate = nil; return }
+        case .reference, .videoRemake, .masterShot, .dreamVideo, .moodOpening: guard !photos.isEmpty || !videos.isEmpty else { estimate = nil; return }
         default: guard photos.count >= kind.minPhotos else { estimate = nil; return }
         }
         let sample = "https://example.com/frame.jpg"
         // 重新导演：还没写分镜就按模板估（片长一样，价钱差不多）。
-        let filmPlan = isFilm ? (self.shotPlan ?? DirectorFilm.template(director: director, seconds: seconds)) : nil
+        let filmPlan = isFilm ? (self.shotPlan ?? (kind == .moodOpening
+            ? MoodOpening.template(director: director, seconds: seconds, language: moodLanguage, count: max(1, photos.count + videos.count), minShot: moodMinShot)
+            : DirectorFilm.template(director: director, seconds: seconds))) : nil
         let filmChunks = filmPlan.map { DirectorFilm.chunks($0, model: hfModel) } ?? []
         let parts = isFilm ? filmChunks.map { _ in Segment(first: 0, last: nil, motion: .auto) } : plan()
         guard let first = parts.first else { estimate = nil; return }
@@ -1162,6 +1214,7 @@ final class ReelModel {
         switch kind {
         case .dreamVideo: detail = dreamStyle.title + " · " + hfModel.title
         case .masterShot: detail = director.title + (isFilm ? " · \(shotPlan?.shots.count ?? 1) 个镜头" : " · 只调影调")
+        case .moodOpening: detail = "\(director.title) · \(moodVoice.female ? "女声" : "男声")\(moodVoice.title) · \(moodLanguage.title)"
         default: detail = hfModel.title + (isSingle ? "" : " · \(keptCount) 段")
         }
         // 作品库里已经有一模一样的（以前取回来过）：不再收一份。
@@ -1532,9 +1585,19 @@ final class ReelModel {
         let dest = folder.appendingPathComponent("AI Reels \(Int(Date().timeIntervalSince1970)).mp4")
         do {
             try await Self.join(clips, size: size, to: dest)
-            output = dest
+            var final = dest
+            // 意境开场：配上独白和字幕；配音没做出来就先给没有配音的版本，并说原因。
+            if kind == .moodOpening, let lines = shotPlan?.lines, !lines.isEmpty {
+                do {
+                    final = try await MoodOpening.finish(video: dest, lines: lines, voice: moodVoice, tone: moodTone, language: moodLanguage,
+                                                         subtitles: moodSubtitles, size: size, folder: folder)
+                } catch {
+                    note = (note.map { $0 + "\n" } ?? "") + "独白配音没做出来，先给你没有配音的版本。原因：\(error.localizedDescription)"
+                }
+            }
+            output = final
             selectedSegment = nil
-            await archive(dest)
+            await archive(final)
         } catch {
             self.error = "拼接视频失败：\(error.localizedDescription)"
         }

@@ -1,0 +1,511 @@
+import AVFoundation
+import SwiftUI
+
+/// 意境开场：几张照片、几段视频，加上一段唯美的人物内心独白（配音 + 字幕），
+/// 空镜、风景、光影按导演的拍法重新拍，剪成像电影开头一样的短片。
+struct MoodLine: Codable, Equatable, Identifiable {
+    var id = UUID()
+    /// 念出来的（选的语言）。
+    var text: String
+    /// 中文意思（不是中文配音时给人看）。
+    var zh: String
+    /// 第几秒开始念。
+    var start: Double
+}
+
+/// 配音的声音（OpenAI 语音）。
+enum MoodVoice: String, CaseIterable, Identifiable {
+    case marin, coral, shimmer, sage, nova, cedar, ash, onyx, ballad, echo
+
+    var id: String { rawValue }
+    var female: Bool { [.marin, .coral, .shimmer, .sage, .nova].contains(self) }
+
+    var title: String {
+        switch self {
+        case .marin: return "清澈"
+        case .coral: return "温柔"
+        case .shimmer: return "轻柔"
+        case .sage: return "知性"
+        case .nova: return "明亮"
+        case .cedar: return "沉稳"
+        case .ash: return "清朗"
+        case .onyx: return "低沉"
+        case .ballad: return "深情"
+        case .echo: return "少年"
+        }
+    }
+
+    /// 老型号不认新声音时换成的。
+    var fallback: String { female ? "nova" : "onyx" }
+}
+
+/// 念的语气。
+enum MoodTone: String, CaseIterable, Identifiable {
+    case gentle, whisper, nostalgic, melancholy, hopeful
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .gentle: return "温柔"
+        case .whisper: return "低语"
+        case .nostalgic: return "怀念"
+        case .melancholy: return "淡淡忧伤"
+        case .hopeful: return "憧憬"
+        }
+    }
+
+    var english: String {
+        switch self {
+        case .gentle: return "Soft, warm and gentle, like quietly talking to yourself."
+        case .whisper: return "Close to the microphone, an intimate near-whisper, breathy and calm."
+        case .nostalgic: return "Nostalgic and tender, remembering something long ago, a little smile in the voice."
+        case .melancholy: return "Quietly melancholic, restrained, a faint sadness under a calm voice."
+        case .hopeful: return "Softly hopeful and bright, looking toward tomorrow, calm but warm."
+        }
+    }
+}
+
+/// 独白用什么语言。
+enum MoodLanguage: String, CaseIterable, Identifiable {
+    case zh, ja, en
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .zh: return "中文"
+        case .ja: return "日语"
+        case .en: return "英语"
+        }
+    }
+    var english: String {
+        switch self {
+        case .zh: return "Mandarin Chinese (simplified characters)"
+        case .ja: return "Japanese"
+        case .en: return "English"
+        }
+    }
+    /// 试听念的一句。
+    var sample: String {
+        switch self {
+        case .zh: return "有时候，心里会装着很多说不清的东西。风吹过来的时候，我好像又想起了那一天。"
+        case .ja: return "ときどき、心の中に言葉にならないものがある。風が吹くと、あの日のことを思い出す。"
+        case .en: return "Sometimes there are things in my heart I can't quite name. When the wind comes, I remember that day again."
+        }
+    }
+    /// 没有能看图的 AI 时用的独白（自己写的，不是任何作品里的句子）。
+    var templateLines: [(String, String)] {
+        switch self {
+        case .zh:
+            return [("有时候，心里会装着很多说不清的东西。", "有时候，心里会装着很多说不清的东西。"),
+                    ("风经过的地方，好像都留下了什么。", "风经过的地方，好像都留下了什么。"),
+                    ("我总以为，时间会替我记住。", "我总以为，时间会替我记住。"),
+                    ("可是有些光，只在那一刻亮过。", "可是有些光，只在那一刻亮过。"),
+                    ("如果还能回到那一天，", "如果还能回到那一天，"),
+                    ("我想，我会走得慢一点。", "我想，我会走得慢一点。")]
+        case .ja:
+            return [("ときどき、心の中に言葉にならないものがある。", "有时候，心里会装着说不出口的东西。"),
+                    ("風が通り過ぎた場所には、何かが残っている気がした。", "风经过的地方，好像留下了什么。"),
+                    ("時間がぜんぶ覚えていてくれると、思っていた。", "我以为时间会替我记住一切。"),
+                    ("でも、あの光は、あの一瞬にしかなかった。", "可是那道光，只存在于那一瞬间。"),
+                    ("もし、あの日に戻れるなら、", "如果能回到那一天，"),
+                    ("もう少し、ゆっくり歩きたい。", "我想走得再慢一点。")]
+        case .en:
+            return [("Sometimes my heart holds things I can't put into words.", "有时候，心里装着说不出口的东西。"),
+                    ("Wherever the wind passed, it seemed to leave something behind.", "风经过的地方，好像留下了什么。"),
+                    ("I used to think time would remember it all for me.", "我以为时间会替我记住一切。"),
+                    ("But some light only shines for a single moment.", "可是有些光，只亮过那一瞬间。"),
+                    ("If I could go back to that day,", "如果能回到那一天，"),
+                    ("I think I would walk a little slower.", "我想我会走得慢一点。")]
+        }
+    }
+}
+
+enum MoodOpening {
+    // MARK: 素材
+
+    /// 每个素材一帧：照片就是照片，视频取中间一帧。
+    static func frames(photos: [URL], videos: [URL]) async -> [CGImage] {
+        var out: [CGImage] = []
+        for url in photos {
+            guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, [
+                      kCGImageSourceCreateThumbnailFromImageAlways: true,
+                      kCGImageSourceCreateThumbnailWithTransform: true,
+                      kCGImageSourceThumbnailMaxPixelSize: 1280,
+                  ] as CFDictionary) else { continue }
+            out.append(cg)
+        }
+        for url in videos {
+            let asset = AVURLAsset(url: url)
+            let length = (try? await asset.load(.duration).seconds) ?? 0
+            let gen = AVAssetImageGenerator(asset: asset)
+            gen.appliesPreferredTrackTransform = true
+            gen.maximumSize = CGSize(width: 1280, height: 1280)
+            if let cg = try? await gen.image(at: CMTime(seconds: length / 2, preferredTimescale: 600)).image { out.append(cg) }
+        }
+        return out
+    }
+
+    /// 素材拼成一张、左上角标上编号，给 AI 看。
+    static func sheet(_ frames: [CGImage]) -> Data? {
+        guard !frames.isEmpty else { return nil }
+        let cols = frames.count <= 2 ? frames.count : (frames.count <= 4 ? 2 : 3)
+        let rows = Int(ceil(Double(frames.count) / Double(cols)))
+        let cell = CGSize(width: 480, height: 480)
+        let size = CGSize(width: cell.width * CGFloat(cols), height: cell.height * CGFloat(rows))
+        let image = UIGraphicsImageRenderer(size: size).image { ctx in
+            UIColor.black.setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+            for (i, cg) in frames.enumerated() {
+                let r = CGRect(x: CGFloat(i % cols) * cell.width, y: CGFloat(i / cols) * cell.height, width: cell.width, height: cell.height)
+                let k = min(r.width / CGFloat(cg.width), r.height / CGFloat(cg.height))
+                let w = CGFloat(cg.width) * k, h = CGFloat(cg.height) * k
+                UIImage(cgImage: cg).draw(in: CGRect(x: r.midX - w / 2, y: r.midY - h / 2, width: w, height: h))
+                let label = "\(i + 1)" as NSString
+                let attrs: [NSAttributedString.Key: Any] = [.font: UIFont.boldSystemFont(ofSize: 44), .foregroundColor: UIColor.white]
+                UIColor.black.withAlphaComponent(0.6).setFill()
+                UIBezierPath(roundedRect: CGRect(x: r.minX + 10, y: r.minY + 10, width: 64, height: 60), cornerRadius: 10).fill()
+                label.draw(at: CGPoint(x: r.minX + 26 - (i >= 9 ? 12 : 0), y: r.minY + 14), withAttributes: attrs)
+            }
+        }
+        return image.jpegData(compressionQuality: 0.85)
+    }
+
+    // MARK: 独白 + 分镜
+
+    static func lineCount(_ seconds: Int) -> Int { max(2, min(10, seconds / 5)) }
+
+    /// 让能看图的 AI 写独白和分镜；没有就用模板。
+    static func plan(director: ShotDirector, camera: CinemaCamera, seconds: Int, aspect: ReelAspect, extra: String,
+                     language: MoodLanguage, sheet: Data?, count: Int, minShot: Int) async -> ShotPlan {
+        if aiAllowed, let sheet, count > 0,
+           let endpoint = await MainActor.run(body: { AISettings.shared.isConfigured(.openai) ? AISettings.shared.endpoint(.openai) : nil }) {
+            let shape = aspect == .portrait ? "vertical 9:16" : (aspect == .landscape ? "horizontal 16:9" : "square 1:1")
+            var ask = """
+            You are the film director \(director.style).
+            Make the quiet, poetic opening of a film, \(seconds) seconds, \(shape) — the kind of opening where scenery, empty shots, light and wind play while a character's inner monologue is heard in voice-over, leading into a story.
+            The image shows \(count) numbered materials (1 to \(count)) from the user's own photos and videos. Every shot must be based on one of them ("source": its number); you may reuse a material with a different framing or camera move.
+            Mostly atmospheric empty shots in your signature style: slow camera moves, light, sky, wind, water, small details. If a material has a person, keep that same person and film them in a poetic way (from behind, in silhouette, at a distance, a detail of hands or hair). Never add new people.
+            Use \(DirectorFilm.shotRange(seconds)) shots, each \(minShot) to 8 seconds; the seconds must add up to \(seconds).
+            Inner monologue: \(lineCount(seconds)) short lines in \(language.english), spoken by one character — quiet, poetic and personal, about the feelings this place and moment bring (time, memory, longing, small things that are hard to name), like the first lines of a film. Not rhyming verse, no clichés, no names. Each line takes 2 to 5 seconds to say; leave silence between lines. The first line starts around 1.5 s; the last line must end at least 2 s before \(seconds) s.
+            """
+            if let cam = camera.english { ask += "\nShoot it on a \(cam)." }
+            let more = extra.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !more.isEmpty { ask += "\nWhat the user wants it to be about: \(more)" }
+            ask += """
+
+            Return JSON only, no markdown:
+            {"idea_zh": "一句中文：这段开场想要的感觉", "shots": [{"source": 1, "seconds": 4, "zh": "中文一句：景别、运镜、画面", "en": "English prompt for a video model: shot size, camera move, what we see, light and mood"}], "lines": [{"start": 1.5, "text": "the line in \(language.english)", "zh": "这句的中文意思"}]}
+            """
+            if let text = try? await AIClient.look(endpoint, prompt: ask, jpeg: sheet),
+               let plan = parse(text, seconds: seconds, count: count, minShot: minShot) {
+                return plan
+            }
+        }
+        return template(director: director, seconds: seconds, language: language, count: count, minShot: minShot)
+    }
+
+    /// 调试接模拟接口时：只有 OpenAI 也指到模拟服务器才调，免得用到真的 Key。
+    static var aiAllowed: Bool {
+        #if DEBUG
+        if HFSettings.mockFlag, ProcessInfo.processInfo.environment["XIUTU_TEST_BASE"] == nil { return false }
+        #endif
+        return true
+    }
+
+    private static func parse(_ text: String, seconds: Int, count: Int, minShot: Int) -> ShotPlan? {
+        guard let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"),
+              let data = String(text[start...end]).data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let list = json["shots"] as? [[String: Any]], !list.isEmpty else { return nil }
+        func number(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue ?? (v as? String).flatMap(Double.init) }
+        var shots = list.prefix(12).enumerated().compactMap { i, s -> ShotPlan.Shot? in
+            guard let en = s["en"] as? String, !en.isEmpty else { return nil }
+            let src = Int(number(s["source"]) ?? Double(i % count + 1))
+            return ShotPlan.Shot(seconds: max(minShot, min(10, Int(number(s["seconds"]) ?? 4))), zh: (s["zh"] as? String) ?? en, en: en,
+                                 source: min(max(src, 1), count))
+        }
+        guard !shots.isEmpty else { return nil }
+        DirectorFilm.fit(&shots, to: seconds, minShot: minShot, maxCount: max(1, seconds / minShot))
+        let lines = ((json["lines"] as? [[String: Any]]) ?? []).compactMap { l -> MoodLine? in
+            guard let t = l["text"] as? String, !t.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+            return MoodLine(text: t, zh: (l["zh"] as? String) ?? t, start: number(l["start"]) ?? 0)
+        }
+        var plan = ShotPlan(title: "", logline: (json["idea_zh"] as? String) ?? "", shots: shots, fromAI: true, people: true)
+        plan.lines = spread(lines, seconds: seconds)
+        return plan
+    }
+
+    /// 独白按顺序排开：开头留 1.5 秒，句子之间留白，最后 2 秒不念。
+    static func spread(_ lines: [MoodLine], seconds: Int) -> [MoodLine] {
+        guard !lines.isEmpty else { return [] }
+        let usable = max(4, Double(seconds) - 3.5)
+        let step = usable / Double(lines.count)
+        var out: [MoodLine] = []
+        for (i, l) in lines.enumerated() {
+            var line = l
+            let even = 1.5 + Double(i) * step
+            // AI 给的时间合理就用，不合理（倒退、太挤、太晚）就均匀排。
+            if line.start < (out.last.map { $0.start + 2 } ?? 1) || line.start > Double(seconds) - 2.5 { line.start = even }
+            out.append(line)
+        }
+        return out
+    }
+
+    /// 没有能看图的 AI：素材轮流用，模板独白。
+    static func template(director: ShotDirector, seconds: Int, language: MoodLanguage, count: Int, minShot: Int) -> ShotPlan {
+        let moves: [(String, String)] = [
+            ("远景：画面几乎不动，光慢慢变化", "Wide, almost still shot of this place, the light slowly shifting, wind moving gently"),
+            ("缓慢推近：靠近画面里最安静的地方", "Very slow push-in toward the quietest part of this scene, soft natural motion"),
+            ("细节特写：光落在物件和表面上", "Close detail shot of light falling on surfaces and small objects of this place"),
+            ("缓慢横移：换个角度扫过这个地方", "Slow lateral tracking shot across this place from a new angle"),
+            ("仰望天空：云慢慢走", "Camera tilts up slowly to the sky above this place, clouds drifting"),
+            ("收尾：慢慢拉远，留下大片的空", "Final slow pull-back leaving wide empty space in the frame"),
+        ]
+        let n = max(1, min(max(1, count) + 2, min(DirectorFilm.maxShots(seconds), max(1, seconds / max(minShot, 3)))))
+        var shots = (0..<n).map { i -> ShotPlan.Shot in
+            let m = moves[i == n - 1 ? moves.count - 1 : i % (moves.count - 1)]
+            return ShotPlan.Shot(seconds: max(minShot, 4), zh: m.0, en: m.1, source: i % max(1, count) + 1)
+        }
+        DirectorFilm.fit(&shots, to: seconds, minShot: minShot, maxCount: n)
+        let bank = language.templateLines
+        let lines = bank.prefix(lineCount(seconds)).map { MoodLine(text: $0.0, zh: $0.1, start: 0) }
+        var plan = ShotPlan(title: "", logline: "按\(director.title)的拍法，配一段内心独白", shots: shots, fromAI: false, people: true)
+        plan.lines = spread(Array(lines), seconds: seconds)
+        return plan
+    }
+
+    // MARK: 配音（OpenAI 语音）
+
+    /// 念一句，返回 WAV。新型号认语气说明；老型号不认就去掉语气、换老声音。
+    static func speech(_ text: String, voice: MoodVoice, tone: MoodTone, language: MoodLanguage) async throws -> Data {
+        guard aiAllowed, let endpoint = await MainActor.run(body: { AISettings.shared.isConfigured(.openai) ? AISettings.shared.endpoint(.openai) : nil }) else {
+            throw AIError(text: "配音要用 OpenAI：先在设置里填 OpenAI 的 Key。")
+        }
+        let attempts: [[String: Any]] = [
+            ["model": "gpt-4o-mini-tts", "voice": voice.rawValue, "input": text, "response_format": "wav",
+             "instructions": "Speak in \(language.english). " + tone.english + " Slow pace with natural pauses, like the voice-over at the opening of a film."],
+            ["model": "tts-1-hd", "voice": voice.fallback, "input": text, "response_format": "wav", "speed": 0.92],
+        ]
+        var last: Error = AIError(text: "配音没做出来。")
+        for body in attempts {
+            var request = try AIClient.jsonRequest(endpoint, "/audio/speech", body: body)
+            request.timeoutInterval = 90
+            do {
+                let (data, response) = try await URLSession.shared.data(for: request)
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                if status == 200, !data.isEmpty { return data }
+                let raw = String(data: data.prefix(400), encoding: .utf8) ?? ""
+                last = AIError(text: "OpenAI 配音出错（\(status)）：\(raw)", status: status, raw: raw)
+                // 型号、声音不认：换下一种；别的错误（Key、额度）直接报。
+                if !(status == 400 || status == 404 || status == 403) { throw last }
+            } catch let error as URLError {
+                throw AIError(text: "配音时网络出错（\(error.localizedDescription)），再试一次。")
+            }
+        }
+        throw last
+    }
+
+    /// 试听：念一句样例，存在缓存里，同样的声音、语气、语言不再花钱。
+    static func preview(voice: MoodVoice, tone: MoodTone, language: MoodLanguage) async throws -> URL {
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("MoodVoice", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent("\(voice.rawValue)-\(tone.rawValue)-\(language.rawValue)\(HFSettings.mockFlag ? "-mock" : "").wav")
+        if FileManager.default.fileExists(atPath: file.path) { return file }
+        let data = try await speech(language.sample, voice: voice, tone: tone, language: language)
+        try data.write(to: file)
+        return file
+    }
+
+    // MARK: 合成：配音 + 字幕 + 黑场淡入淡出
+
+    /// 拼好的整条加上独白配音和字幕，另存一个文件。
+    static func finish(video: URL, lines: [MoodLine], voice: MoodVoice, tone: MoodTone, language: MoodLanguage,
+                       subtitles: Bool, size: CGSize, folder: URL) async throws -> URL {
+        let asset = AVURLAsset(url: video)
+        let duration = try await asset.load(.duration)
+        let total = duration.seconds
+        // 1. 每句配音（同一句、同一个声音存过就不再花钱）。
+        var clips: [(MoodLine, URL, Double)] = []
+        for line in lines {
+            let key = "\(voice.rawValue)-\(tone.rawValue)-\(language.rawValue)-\(abs(line.text.hashValue))"
+            let file = folder.appendingPathComponent("voice-\(stableName(key)).wav")
+            if !FileManager.default.fileExists(atPath: file.path) {
+                let data = try await speech(line.text, voice: voice, tone: tone, language: language)
+                try data.write(to: file)
+            }
+            let length = (try? await AVURLAsset(url: file).load(.duration).seconds) ?? 0
+            clips.append((line, file, length))
+        }
+        // 2. 排时间：不和上一句重叠，念不完的不放。
+        var placed: [(MoodLine, URL, Double, Double)] = []
+        var cursor = 0.0
+        for (line, file, length) in clips where length > 0 {
+            let at = max(line.start, cursor)
+            guard at + length <= total - 0.4 else { continue }
+            placed.append((line, file, at, length))
+            cursor = at + length + 0.6
+        }
+        // 3. 声音轨。
+        let composition = AVMutableComposition()
+        guard let source = try await asset.loadTracks(withMediaType: .video).first,
+              let videoTrack = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
+            throw HFClient.Failure(text: "读不出拼好的视频。")
+        }
+        try videoTrack.insertTimeRange(CMTimeRange(start: .zero, duration: duration), of: source, at: .zero)
+        videoTrack.preferredTransform = try await source.load(.preferredTransform)
+        if !placed.isEmpty, let audioTrack = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
+            for (_, file, at, length) in placed {
+                let voiceAsset = AVURLAsset(url: file)
+                guard let track = try await voiceAsset.loadTracks(withMediaType: .audio).first else { continue }
+                try audioTrack.insertTimeRange(CMTimeRange(start: .zero, duration: CMTime(seconds: length, preferredTimescale: 48000)),
+                                               of: track, at: CMTime(seconds: at, preferredTimescale: 600))
+            }
+        }
+        // 4. 字幕、开头结尾的黑场。
+        let render = try await AVMutableVideoComposition.videoComposition(withPropertiesOf: composition)
+        render.renderSize = size
+        render.frameDuration = CMTime(value: 1, timescale: 30)
+        let parent = CALayer(), videoLayer = CALayer()
+        parent.frame = CGRect(origin: .zero, size: size)
+        videoLayer.frame = parent.frame
+        parent.addSublayer(videoLayer)
+        if subtitles {
+            for (line, _, at, length) in placed { parent.addSublayer(subtitle(line.text, language: language, size: size, at: at, length: length)) }
+        }
+        parent.addSublayer(blackFade(size: size, total: total))
+        render.animationTool = AVVideoCompositionCoreAnimationTool(postProcessingAsVideoLayer: videoLayer, in: parent)
+        guard let export = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality) else {
+            throw HFClient.Failure(text: "导出不了视频。")
+        }
+        export.videoComposition = render
+        let dest = folder.appendingPathComponent("意境开场 \(Int(Date().timeIntervalSince1970)).mp4")
+        try? FileManager.default.removeItem(at: dest)
+        if #available(iOS 18, macCatalyst 18, *) {
+            try await export.export(to: dest, as: .mp4)
+        } else {
+            export.outputURL = dest
+            export.outputFileType = .mp4
+            await export.export()
+            if let error = export.error { throw error }
+        }
+        return dest
+    }
+
+    private static func stableName(_ key: String) -> String {
+        var h: UInt64 = 1469598103934665603
+        for b in key.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
+        return String(h, radix: 16)
+    }
+
+    /// 一句字幕：细的衬线字，下方居中，淡入淡出。
+    private static func subtitle(_ text: String, language: MoodLanguage, size: CGSize, at: Double, length: Double) -> CALayer {
+        // 竖屏、方屏、横屏各自合适的字号（宽 1080 竖屏约 50，方屏 1440 约 58，横屏 1920 约 54）。
+        let fontSize = size.width < size.height ? size.width * 0.046 : (size.width == size.height ? size.width * 0.04 : size.width * 0.028)
+        let names: [String]
+        switch language {
+        case .zh: names = ["STSongti-SC-Regular", "Songti SC", "PingFangSC-Light"]
+        case .ja: names = ["HiraMinProN-W3", "Hiragino Mincho ProN", "HiraginoSans-W3"]
+        case .en: names = ["Georgia-Italic", "Georgia", "TimesNewRomanPS-ItalicMT"]
+        }
+        let font = names.lazy.compactMap { UIFont(name: $0, size: fontSize) }.first ?? .systemFont(ofSize: fontSize, weight: .light)
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        style.lineSpacing = fontSize * 0.25
+        let shadow = NSShadow()
+        shadow.shadowColor = UIColor.black.withAlphaComponent(0.75)
+        shadow.shadowBlurRadius = fontSize * 0.35
+        shadow.shadowOffset = .zero
+        let string = NSAttributedString(string: text, attributes: [
+            .font: font, .foregroundColor: UIColor.white.withAlphaComponent(0.95), .paragraphStyle: style, .shadow: shadow, .kern: fontSize * 0.06,
+        ])
+        let width = size.width * 0.84
+        let bounds = string.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], context: nil)
+        // 先画成图片再放进视频（导出时 CATextLayer 不一定画得出来）。
+        let pad = fontSize * 0.6
+        let box = CGSize(width: width, height: ceil(bounds.height) + pad * 2)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        let image = UIGraphicsImageRenderer(size: box, format: format).image { _ in
+            string.draw(with: CGRect(x: 0, y: pad, width: width, height: ceil(bounds.height) + 2), options: [.usesLineFragmentOrigin], context: nil)
+        }
+        let layer = CALayer()
+        layer.contents = image.cgImage
+        layer.contentsGravity = .resize
+        // 导出时的图层原点在左下角：字幕放在离底边 10%–14% 的地方。
+        layer.frame = CGRect(x: (size.width - width) / 2, y: size.height * (size.width < size.height ? 0.14 : 0.1), width: width, height: box.height)
+        layer.opacity = 0
+        let fade = CAKeyframeAnimation(keyPath: "opacity")
+        let hold = length + 0.5
+        fade.values = [0, 1, 1, 0]
+        fade.keyTimes = [0, NSNumber(value: 0.4 / (hold + 0.8)), NSNumber(value: (hold + 0.4) / (hold + 0.8)), 1]
+        fade.duration = hold + 0.8
+        fade.beginTime = AVCoreAnimationBeginTimeAtZero + max(0.01, at - 0.2)
+        fade.isRemovedOnCompletion = false
+        fade.fillMode = .both
+        layer.add(fade, forKey: "fade")
+        return layer
+    }
+
+    /// 开头从黑场淡入、结尾淡出到黑场（像电影开头）。
+    private static func blackFade(size: CGSize, total: Double) -> CALayer {
+        let layer = CALayer()
+        layer.frame = CGRect(origin: .zero, size: size)
+        layer.backgroundColor = UIColor.black.cgColor
+        layer.opacity = 0
+        let fade = CAKeyframeAnimation(keyPath: "opacity")
+        let t = max(total, 3)
+        fade.values = [1, 0, 0, 1]
+        fade.keyTimes = [0, NSNumber(value: 1.2 / t), NSNumber(value: (t - 1.0) / t), 1]
+        fade.duration = t
+        fade.beginTime = AVCoreAnimationBeginTimeAtZero
+        fade.isRemovedOnCompletion = false
+        fade.fillMode = .both
+        layer.add(fade, forKey: "fade")
+        return layer
+    }
+}
+
+/// 试听播放。
+@MainActor
+@Observable
+final class MoodPreviewPlayer {
+    static let shared = MoodPreviewPlayer()
+    var loading = false
+    var playing = false
+    var error: String?
+    @ObservationIgnored private var player: AVAudioPlayer?
+
+    func play(voice: MoodVoice, tone: MoodTone, language: MoodLanguage) {
+        if playing { stop(); return }
+        error = nil
+        loading = true
+        Task {
+            defer { loading = false }
+            do {
+                let url = try await MoodOpening.preview(voice: voice, tone: tone, language: language)
+                #if os(iOS)
+                try? AVAudioSession.sharedInstance().setCategory(.playback)
+                try? AVAudioSession.sharedInstance().setActive(true)
+                #endif
+                let p = try AVAudioPlayer(contentsOf: url)
+                player = p
+                p.play()
+                playing = true
+                let length = p.duration
+                try? await Task.sleep(nanoseconds: UInt64((length + 0.2) * 1_000_000_000))
+                if player === p { playing = false }
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    func stop() {
+        player?.stop()
+        player = nil
+        playing = false
+    }
+}

@@ -198,7 +198,7 @@ struct ReelView: View {
             if let s = env["XIUTU_REEL_SECONDS"].flatMap(Int.init) {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { model.seconds = s }
             }
-            if env["XIUTU_AUTORUN"] != nil, kind == .text || ((kind == .masterShot || kind == .dreamVideo) && env["XIUTU_REEL_VIDEO"] != nil) {
+            if env["XIUTU_AUTORUN"] != nil, kind == .text || ((kind == .masterShot || kind == .dreamVideo || kind == .moodOpening) && env["XIUTU_REEL_VIDEO"] != nil) {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { generate() }
             }
         }
@@ -340,7 +340,16 @@ struct ReelView: View {
                     storyboard
                 }
             }
-            if kind != .beforeAfter, kind != .masterShot, kind != .dreamVideo {
+            if kind == .moodOpening {
+                // 意境开场：风格（导演）→ 想讲什么、画幅、片长 → 配音 → 独白和分镜。
+                masterPicker
+                extraField
+                aspectSection
+                durationSlider
+                voicePicker
+                storyboard
+            }
+            if kind != .beforeAfter, kind != .masterShot, kind != .dreamVideo, kind != .moodOpening {
                 ReelSection(title: "运镜") {
                     HScroll {
                         HRow(spacing: 8) {
@@ -387,7 +396,9 @@ struct ReelView: View {
     }
 
     private var extraField: some View {
-        TextField(kind == .videoRemake || kind == .masterShot || kind == .dreamVideo ? "补充要求（可以不写）" : "想要什么样的视频", text: $model.text, axis: .vertical)
+        TextField(kind == .moodOpening ? "想讲一个什么样的开头（可以不写），比如：一个人在海边想起从前"
+                  : (kind == .videoRemake || kind == .masterShot || kind == .dreamVideo ? "补充要求（可以不写）" : "想要什么样的视频"),
+                  text: $model.text, axis: .vertical)
             .lineLimit(2...5)
             .focused($typing)
             .font(.system(size: 14))
@@ -577,7 +588,7 @@ struct ReelView: View {
     private var media: some View {
         HScroll {
             HRow(alignment: .top, spacing: 10) {
-                if kind == .masterShot || kind == .videoRemake || kind == .dreamVideo { videoTiles }
+                if kind == .masterShot || kind == .videoRemake || kind == .dreamVideo || kind == .moodOpening { videoTiles }
                 if model.photos.count < kind.maxPhotos {
                     ReelAddTile(symbol: "photo.badge.plus", title: kind.usesVideos ? "照片" : "添加", loading: model.loading) { pickPhotos() }
                         .disabled(model.running)
@@ -625,12 +636,12 @@ struct ReelView: View {
     /// 重新导演的分镜：导演看了视频写的（或模板），可以换一版。
     @ViewBuilder
     private var storyboard: some View {
-        ReelSection(title: "分镜", trailing: model.shotPlan.map { "\($0.shots.count) 个镜头 · \($0.total) 秒" }) {
+        ReelSection(title: kind == .moodOpening ? "独白和分镜" : "分镜", trailing: model.shotPlan.map { "\($0.shots.count) 个镜头 · \($0.total) 秒" }) {
             VStack(alignment: .leading, spacing: 10) {
                 if model.planning {
                     HStack(spacing: 10) {
                         ProgressView().tint(.white)
-                        Text("\(model.director.title)在看你的素材、设计镜头…").font(.system(size: 13))
+                        Text(kind == .moodOpening ? "\(model.director.title)在看你的素材、写独白…" : "\(model.director.title)在看你的素材、设计镜头…").font(.system(size: 13))
                     }
                     .padding(.vertical, 6)
                 } else if let plan = model.shotPlan {
@@ -647,15 +658,39 @@ struct ReelView: View {
                                 .background(Theme.accent, in: Circle())
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(shot.zh).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
-                                Text("\(shot.seconds) 秒").font(.system(size: 10)).monospacedDigit().foregroundStyle(Theme.dim)
+                                Text(shot.source.map { "\(shot.seconds) 秒 · 素材 \($0)" } ?? "\(shot.seconds) 秒").font(.system(size: 10)).monospacedDigit().foregroundStyle(Theme.dim)
                             }
                             Spacer(minLength: 0)
                         }
                     }
+                    if let lines = plan.lines, !lines.isEmpty {
+                        // 意境开场的独白：念的那句，不是中文的下面再给中文意思。
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("独白").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.dim)
+                            ForEach(lines) { line in
+                                HStack(alignment: .top, spacing: 10) {
+                                    Text(String(format: "%.0f″", line.start))
+                                        .font(.system(size: 10, weight: .semibold)).monospacedDigit()
+                                        .foregroundStyle(Theme.accent)
+                                        .frame(width: 26, alignment: .leading)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(line.text).font(.system(size: 13, weight: .medium)).italic()
+                                            .fixedSize(horizontal: false, vertical: true)
+                                        if line.zh != line.text {
+                                            Text(line.zh).font(.system(size: 11)).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
+                                        }
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                            }
+                        }
+                        .padding(.top, 4)
+                    }
                 }
                 if !model.planning {
                     Button { Task { await model.makePlan() } } label: {
-                        Label(model.shotPlan == nil ? "按 \(model.seconds) 秒写分镜" : "换一版分镜", systemImage: "list.bullet.rectangle")
+                        Label(model.shotPlan == nil ? (kind == .moodOpening ? "按 \(model.seconds) 秒写独白和分镜" : "按 \(model.seconds) 秒写分镜")
+                              : (kind == .moodOpening ? "换一版独白和分镜" : "换一版分镜"), systemImage: "list.bullet.rectangle")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity, minHeight: 36)
@@ -713,6 +748,73 @@ struct ReelView: View {
                         Chip(title: "特效", symbol: "sparkles", selected: model.dreamEffects) { model.dreamEffects.toggle() }
                     }
                 }
+            }
+        }
+        .disabled(model.running)
+    }
+
+    /// 意境开场的配音：男声女声、哪个声音、语气、语言、字幕，能试听。
+    private var voicePicker: some View {
+        let female = model.moodVoice.female
+        let preview = MoodPreviewPlayer.shared
+        return ReelSection(title: "配音") {
+            ReelSegmented(options: [.init(value: true, title: "女声"), .init(value: false, title: "男声")], selection: female) { f in
+                guard f != female else { return }
+                model.moodVoice = MoodVoice.allCases.first { $0.female == f } ?? .marin
+                preview.stop()
+            }
+            HScroll {
+                HRow(spacing: 8) {
+                    ForEach(MoodVoice.allCases.filter { $0.female == female }) { v in
+                        Chip(title: v.title, symbol: "waveform", selected: model.moodVoice == v) {
+                            model.moodVoice = v
+                            preview.stop()
+                        }
+                    }
+                }
+            }
+            HScroll {
+                HRow(spacing: 8) {
+                    ForEach(MoodTone.allCases) { t in
+                        Chip(title: t.title, symbol: nil, selected: model.moodTone == t) {
+                            model.moodTone = t
+                            preview.stop()
+                        }
+                    }
+                }
+            }
+            ReelSegmented(options: MoodLanguage.allCases.map { .init(value: $0, title: $0.title) }, selection: model.moodLanguage) {
+                if $0 != model.moodLanguage { model.dropPlan() }
+                model.moodLanguage = $0
+                preview.stop()
+            }
+            HStack(spacing: 8) {
+                Button { preview.play(voice: model.moodVoice, tone: model.moodTone, language: model.moodLanguage) } label: {
+                    HStack(spacing: 8) {
+                        if preview.loading { ProgressView().controlSize(.small).tint(.white) } else {
+                            Image(systemName: preview.playing ? "stop.fill" : "play.fill").font(.system(size: 12, weight: .bold))
+                        }
+                        Text(preview.playing ? "停止" : "试听").font(.system(size: 13, weight: .semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 36)
+                    .background(Theme.chip, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(preview.loading)
+                Button { model.moodSubtitles.toggle() } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: model.moodSubtitles ? "checkmark.square.fill" : "square").font(.system(size: 14))
+                            .foregroundStyle(model.moodSubtitles ? Theme.accent : Theme.dim)
+                        Text("字幕").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 36)
+                    .background(Theme.chip, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+            if let error = preview.error {
+                Text(error).font(.system(size: 12)).foregroundStyle(Color(red: 1, green: 0.45, blue: 0.4)).fixedSize(horizontal: false, vertical: true)
             }
         }
         .disabled(model.running)
@@ -797,6 +899,7 @@ struct ReelView: View {
     private func photoTitle(_ index: Int) -> String {
         if kind == .beforeAfter { return index == 0 ? "原图" : "修好的" }
         if kind == .masterShot { return model.videos.isEmpty ? "\(index + 1)" : "参考 \(index + 1)" }
+        if kind == .moodOpening { return "\(index + 1)" }
         if kind.usesVideos { return "参考 \(index + 1)" }
         return "\(index + 1)"
     }

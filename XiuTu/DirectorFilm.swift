@@ -12,6 +12,8 @@ struct ShotPlan: Codable, Equatable {
         var zh: String
         /// 给视频模型的英文。
         var en: String
+        /// 意境开场：这个镜头用第几个素材（从 1 开始）。
+        var source: Int?
     }
 
     var title: String
@@ -21,6 +23,8 @@ struct ShotPlan: Codable, Equatable {
     var fromAI: Bool
     /// 画面里有没有人；false = 空镜（不能加人）。
     var people: Bool?
+    /// 意境开场的内心独白（配音、字幕）。
+    var lines: [MoodLine]?
 
     var hasPeople: Bool { people ?? true }
 
@@ -147,10 +151,11 @@ enum DirectorFilm {
     /// 镜头时长加起来对上片长。
     static let maxShot = 15
 
-    static func fit(_ shots: inout [ShotPlan.Shot], to seconds: Int) {
+    static func fit(_ shots: inout [ShotPlan.Shot], to seconds: Int, minShot: Int = 2, maxCount: Int? = nil) {
         guard !shots.isEmpty else { return }
+        for k in shots.indices where shots[k].seconds < minShot { shots[k].seconds = minShot }
         // 片长短就少几个镜头（每个至少 2 秒）：去掉后面的，留下最后的收尾镜头。
-        while shots.count > 1, shots.count * 2 > seconds || shots.count > maxShots(seconds) {
+        while shots.count > 1, shots.count * minShot > seconds || shots.count > (maxCount ?? maxShots(seconds)) {
             shots.remove(at: max(0, shots.count - 2))
         }
         // 镜头太少、每个 15 秒也凑不满片长：把最长的镜头拆成两段接着拍。
@@ -164,7 +169,7 @@ enum DirectorFilm {
         while diff != 0, i < 2000 {
             let k = i % shots.count
             if diff > 0, shots.allSatisfy({ $0.seconds >= maxShot }) { break }
-            if diff > 0 { if shots[k].seconds < maxShot { shots[k].seconds += 1; diff -= 1 } } else if shots[k].seconds > 2 { shots[k].seconds -= 1; diff += 1 }
+            if diff > 0 { if shots[k].seconds < maxShot { shots[k].seconds += 1; diff -= 1 } } else if shots[k].seconds > minShot { shots[k].seconds -= 1; diff += 1 }
             i += 1
         }
     }
@@ -218,6 +223,8 @@ enum DirectorFilm {
     /// 分镜按模型一次能拍多长分成几次（Kling O3 多镜头：最多 6 个、15 秒）。
     static func chunks(_ plan: ShotPlan, model: HFModel) -> [[Int]] {
         let maxSeconds = model.maxSeconds, maxShots = model.id.hasPrefix("kling-video/o3") ? 6 : 8
+        // 意境开场：每个镜头单独拍（各用各的素材当参考），剪的时候镜头之间才干净。
+        if plan.lines != nil { return plan.shots.indices.map { [$0] } }
         var out: [[Int]] = [], cur: [Int] = [], sum = 0
         for (i, shot) in plan.shots.enumerated() {
             if !cur.isEmpty, sum + shot.seconds > maxSeconds || cur.count >= maxShots {
@@ -250,6 +257,17 @@ enum DirectorFilm {
         if let o = model.resolutionOptions, let r = resolution { b[o.field] = r }
         let picked = shots.map { plan.shots[$0] }
         let total = picked.reduce(0) { $0 + $1.seconds }
+        if plan.lines != nil {
+            // 意境开场：一个镜头一次，参考图就是这个镜头的素材。
+            var style = "The quiet, poetic opening of a film, directed by \(director.style)."
+            if let cam = camera.english { style += " Shot on a \(cam)." }
+            b["prompt"] = style + " One shot: " + (picked.first?.en ?? "")
+                + "\nUse the reference image as this shot's place, light and look. Keep any person in it the same and do not add new people. Slow, smooth, atmospheric camera movement, gentle natural motion (wind, light, water, clouds). Realistic and cinematic, no added film grain, no text, captions or watermarks."
+            if let field = model.imagesField { b[field] = Array(references.prefix(max(1, model.maxImages))) }
+            b["duration"] = min(max(total, model.minSeconds), model.maxSeconds)
+            if model.aspects.contains(aspect.rawValue) { b["aspect_ratio"] = aspect.rawValue }
+            return b
+        }
         let keep = (plan.hasPeople
             ? "Keep exactly the same person (face, hair, body, clothes) and the same location as the reference images."
             : "Empty shot: keep the same place and objects as the reference images and do not add any people, figures or silhouettes. Shoot it in this director's empty-shot style: \(director.emptyStyle).")
