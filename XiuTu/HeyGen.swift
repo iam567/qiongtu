@@ -169,7 +169,7 @@ enum HeyGen {
 
     /// 念一句：返回 WAV。
     static func speech(_ text: String, voice: HeyGenVoice, language: MoodLanguage) async throws -> Data {
-        let body: [String: Any] = ["voice_id": voice.id, "text": text, "language": language.rawValue, "model": "heygen-voice-1", "speed": 0.95]
+        let body: [String: Any] = ["voice_id": voice.id, "text": text, "language": language.rawValue, "model": "heygen-voice-1"]
         var tries = 0
         while true {
             tries += 1

@@ -195,6 +195,7 @@ struct ReelView: View {
                 }
             }
             if let v = env["XIUTU_REEL_VIDEO"] { model.addVideos([URL(fileURLWithPath: v)]) }
+            if let v = env["XIUTU_MOOD_SPEED"].flatMap(Double.init) { model.moodSpeed = v }
             if let id = env["XIUTU_MOOD_HEYGEN"] {
                 model.moodHeyGen = HeyGenVoice(id: id, name: "小雯", language: "zh", locale: "zh-TW", gender: "female", tags: nil, preview: nil, own: false)
             }

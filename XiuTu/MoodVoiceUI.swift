@@ -17,7 +17,7 @@ struct MoodVoicePanel: View {
                 preview.stop()
             }
             if heygenTab {
-                HeyGenVoiceBrowser(selected: model.moodHeyGen, showSettings: $showHeyGenSettings) { v in
+                HeyGenVoiceBrowser(selected: model.moodHeyGen, speed: model.moodSpeed, showSettings: $showHeyGenSettings) { v in
                     model.moodHeyGen = v
                 }
             } else {
@@ -40,25 +40,44 @@ struct MoodVoicePanel: View {
                     }
                 }
             }
+            HStack(spacing: 12) {
+                Text("语速").font(.system(size: 13)).foregroundStyle(Theme.dim)
+                Text(speedText(model.moodSpeed))
+                    .font(.system(size: 14, weight: .semibold)).monospacedDigit()
+                    .frame(width: 44, alignment: .leading)
+                Slider(value: Binding(get: { model.moodSpeed }, set: { v in
+                    model.moodSpeed = (v * 20).rounded() / 20
+                    preview.setSpeed(model.moodSpeed)
+                }), in: 0.7...1.5)
+                .tint(Theme.accent)
+                Button("1×") {
+                    model.moodSpeed = 1
+                    preview.setSpeed(1)
+                }
+                .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.accent).buttonStyle(.plain)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 42)
+            .background(Theme.chip, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
             ReelSegmented(options: MoodLanguage.allCases.map { .init(value: $0, title: $0.title) }, selection: model.moodLanguage) {
                 if $0 != model.moodLanguage { model.dropPlan() }
                 model.moodLanguage = $0
                 preview.stop()
             }
             HStack(spacing: 8) {
-                Button { preview.play(speaker: model.moodSpeaker, tone: model.moodTone, language: model.moodLanguage) } label: {
+                Button { preview.play(speaker: model.moodSpeaker, tone: model.moodTone, language: model.moodLanguage, speed: model.moodSpeed) } label: {
                     HStack(spacing: 8) {
-                        if preview.loading { ProgressView().controlSize(.small).tint(.white) } else {
-                            Image(systemName: preview.playing && preview.current == "sample" ? "stop.fill" : "play.fill").font(.system(size: 12, weight: .bold))
+                        let mine = preview.current == "sample"
+                        if preview.loading && mine { ProgressView().controlSize(.small).tint(.white) } else {
+                            Image(systemName: preview.playing && mine ? "stop.fill" : "play.fill").font(.system(size: 12, weight: .bold))
                         }
-                        Text(preview.playing && preview.current == "sample" ? "停止" : "用这个声音念一句").font(.system(size: 13, weight: .semibold))
+                        Text(mine && (preview.playing || preview.loading) ? "停止" : "用这个声音念一句").font(.system(size: 13, weight: .semibold))
                     }
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity, minHeight: 36)
                     .background(Theme.chip, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .disabled(preview.loading)
                 Button { model.moodSubtitles.toggle() } label: {
                     HStack(spacing: 6) {
                         Image(systemName: model.moodSubtitles ? "checkmark.square.fill" : "square").font(.system(size: 14))
@@ -82,6 +101,14 @@ struct MoodVoicePanel: View {
         .sheet(isPresented: $showHeyGenSettings) {
             NavigationStack { HeyGenSettingsView() }
         }
+    }
+
+    /// 1× / 1.1× / 1.25×
+    private func speedText(_ v: Double) -> String {
+        var t = String(format: "%.2f", v)
+        while t.hasSuffix("0") { t.removeLast() }
+        if t.hasSuffix(".") { t.removeLast() }
+        return t + "×"
     }
 
     private func personaCard(_ v: MoodVoice) -> some View {
@@ -109,6 +136,7 @@ struct MoodVoicePanel: View {
 /// HeyGen 声音库：按地区（普通话 / 台湾 / 香港 / 日语…）、男女、年龄筛，每个都能免费试听；也能选自己克隆的声音。
 struct HeyGenVoiceBrowser: View {
     let selected: HeyGenVoice?
+    var speed: Double = 1
     @Binding var showSettings: Bool
     var onSelect: (HeyGenVoice) -> Void
 
@@ -177,7 +205,7 @@ struct HeyGenVoiceBrowser: View {
         let playingThis = preview.playing && preview.current == v.id
         return HStack(spacing: 10) {
             Button {
-                if let url = v.preview { preview.play(url: url, id: v.id) }
+                if let url = v.preview { preview.play(url: url, id: v.id, speed: speed) }
             } label: {
                 Image(systemName: playingThis ? "stop.circle.fill" : "play.circle.fill")
                     .font(.system(size: 26))

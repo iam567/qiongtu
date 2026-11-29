@@ -263,6 +263,8 @@ final class ReelModel {
     var moodTone: MoodTone = .gentle
     var moodLanguage: MoodLanguage = .zh
     var moodSubtitles = true
+    /// 语速（0.7–1.5 倍，不变调）。
+    var moodSpeed = 1.0
 
     /// 大师重拍：哪位导演、什么电影机。
     var director: ShotDirector = .wongKarWai
@@ -427,7 +429,7 @@ final class ReelModel {
         let film = "\(filmMode)|\(shotPlan?.title ?? "")|\(shotPlan?.shots.count ?? 0)"
         let media = photos.map(\.url.lastPathComponent).joined(separator: ",") + "|" + videos.map(\.url.lastPathComponent).joined(separator: ",")
         let dream = [dreamStyle.rawValue, dreamAnime.rawValue, String(dreamLight), String(dreamScenery), String(dreamEffects)].joined(separator: ",")
-        let mood = [moodVoice.rawValue, moodHeyGen?.id ?? "", moodTone.rawValue, moodLanguage.rawValue, String(moodSubtitles), String(shotPlan?.lines?.count ?? 0)].joined(separator: ",")
+        let mood = [moodVoice.rawValue, moodHeyGen?.id ?? "", String(moodSpeed), moodTone.rawValue, moodLanguage.rawValue, String(moodSubtitles), String(shotPlan?.lines?.count ?? 0)].joined(separator: ",")
         let choices = [motion.rawValue, aspect.rawValue, String(seconds), director.rawValue, camera.rawValue, dream, mood].joined(separator: ",")
         let out = output?.lastPathComponent ?? ""
         return [String(submitted), film, media, text, choices, segs, out].joined(separator: "|")
@@ -468,7 +470,8 @@ final class ReelModel {
                       dream: [dreamStyle.rawValue, dreamAnime.rawValue, dreamLight ? "1" : "0", dreamScenery ? "1" : "0", dreamEffects ? "1" : "0"],
                       model: pinnedModel,
                       mood: [moodVoice.rawValue, moodTone.rawValue, moodLanguage.rawValue, moodSubtitles ? "1" : "0",
-                             moodHeyGen.flatMap { try? JSONEncoder().encode($0) }.flatMap { String(data: $0, encoding: .utf8) } ?? ""])
+                             moodHeyGen.flatMap { try? JSONEncoder().encode($0) }.flatMap { String(data: $0, encoding: .utf8) } ?? "",
+                             String(moodSpeed)])
         guard let data = try? JSONEncoder().encode(d) else { return }
         try? data.write(to: folder.appendingPathComponent("draft.json"), options: .atomic)
     }
@@ -498,6 +501,7 @@ final class ReelModel {
         filmMode = d.filmMode ?? true
         if let mood = d.mood, mood.count >= 4 {
             moodVoice = MoodVoice.from(mood[0])
+            moodSpeed = mood.count > 5 ? (Double(mood[5]) ?? 1) : 1
             moodHeyGen = mood.count > 4 ? mood[4].data(using: .utf8).flatMap { try? JSONDecoder().decode(HeyGenVoice.self, from: $0) } : nil
             moodTone = MoodTone(rawValue: mood[1]) ?? .gentle
             moodLanguage = MoodLanguage(rawValue: mood[2]) ?? .zh
@@ -1622,7 +1626,7 @@ final class ReelModel {
             // 意境开场：配上独白和字幕；配音没做出来就先给没有配音的版本，并说原因。
             if kind == .moodOpening, let lines = shotPlan?.lines, !lines.isEmpty {
                 do {
-                    final = try await MoodOpening.finish(video: dest, lines: lines, speaker: moodSpeaker, tone: moodTone, language: moodLanguage,
+                    final = try await MoodOpening.finish(video: dest, lines: lines, speaker: moodSpeaker, tone: moodTone, language: moodLanguage, speed: moodSpeed,
                                                          subtitles: moodSubtitles, size: size, folder: folder)
                 } catch {
                     note = (note.map { $0 + "\n" } ?? "") + "独白配音没做出来，先给你没有配音的版本。原因：\(error.localizedDescription)"

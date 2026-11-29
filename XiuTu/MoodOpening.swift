@@ -428,8 +428,8 @@ enum MoodOpening {
         }
         let attempts: [[String: Any]] = [
             ["model": "gpt-4o-mini-tts", "voice": voice.base, "input": text, "response_format": "wav",
-             "instructions": "Speak in \(language.english). Character: \(voice.persona) Delivery: \(tone.english) Slow pace with natural pauses, like the voice-over at the opening of a film."],
-            ["model": "tts-1-hd", "voice": voice.fallback, "input": text, "response_format": "wav", "speed": 0.92],
+             "instructions": "Speak in \(language.english). Character: \(voice.persona) Delivery: \(tone.english) Natural, unhurried pace with gentle pauses, like the voice-over at the opening of a film."],
+            ["model": "tts-1-hd", "voice": voice.fallback, "input": text, "response_format": "wav"],
         ]
         var last: Error = AIError(text: "配音没做出来。")
         for body in attempts {
@@ -464,7 +464,7 @@ enum MoodOpening {
     // MARK: 合成：配音 + 字幕 + 黑场淡入淡出
 
     /// 拼好的整条加上独白配音和字幕，另存一个文件。
-    static func finish(video: URL, lines: [MoodLine], speaker: MoodSpeaker, tone: MoodTone, language: MoodLanguage,
+    static func finish(video: URL, lines: [MoodLine], speaker: MoodSpeaker, tone: MoodTone, language: MoodLanguage, speed: Double = 1,
                        subtitles: Bool, size: CGSize, folder: URL) async throws -> URL {
         let asset = AVURLAsset(url: video)
         let duration = try await asset.load(.duration)
@@ -479,7 +479,8 @@ enum MoodOpening {
                 try data.write(to: file)
             }
             let length = (try? await AVURLAsset(url: file).load(.duration).seconds) ?? 0
-            clips.append((line, file, length))
+            // 语速：念出来的长度跟着变（声音不变调）。
+            clips.append((line, file, length / max(speed, 0.5)))
         }
         // 2. 排时间：不和上一句重叠，念不完的不放。
         var placed: [(MoodLine, URL, Double, Double)] = []
@@ -502,8 +503,12 @@ enum MoodOpening {
             for (_, file, at, length) in placed {
                 let voiceAsset = AVURLAsset(url: file)
                 guard let track = try await voiceAsset.loadTracks(withMediaType: .audio).first else { continue }
-                try audioTrack.insertTimeRange(CMTimeRange(start: .zero, duration: CMTime(seconds: length, preferredTimescale: 48000)),
-                                               of: track, at: CMTime(seconds: at, preferredTimescale: 600))
+                let original = try await voiceAsset.load(.duration)
+                let start = CMTime(seconds: at, preferredTimescale: 600)
+                try audioTrack.insertTimeRange(CMTimeRange(start: .zero, duration: original), of: track, at: start)
+                if abs(speed - 1) > 0.01 {
+                    audioTrack.scaleTimeRange(CMTimeRange(start: start, duration: original), toDuration: CMTime(seconds: length, preferredTimescale: 48000))
+                }
             }
         }
         // 4. 字幕、开头结尾的黑场。
@@ -523,6 +528,8 @@ enum MoodOpening {
             throw HFClient.Failure(text: "导出不了视频。")
         }
         export.videoComposition = render
+        // 改了语速的配音保持原来的音调。
+        export.audioTimePitchAlgorithm = .spectral
         let dest = folder.appendingPathComponent("意境开场 \(Int(Date().timeIntervalSince1970)).mp4")
         try? FileManager.default.removeItem(at: dest)
         if #available(iOS 18, macCatalyst 18, *) {
@@ -619,67 +626,90 @@ final class MoodPreviewPlayer {
     var loading = false
     var playing = false
     var error: String?
-    @ObservationIgnored private var player: AVAudioPlayer?
-
-    /// 正在放的是哪个（列表里每个声音自己的试听按钮用）。
+    /// 正在放（或正在载入）的是哪个："sample" = 用选的声音念一句，其余是 HeyGen 声音的编号。
     var current: String?
+    @ObservationIgnored private var player: AVAudioPlayer?
     @ObservationIgnored private var remote: AVPlayer?
+    /// 正在载入 / 等它放完的那个任务：换声音、点停止时直接取消，按钮马上能再点。
+    @ObservationIgnored private var task: Task<Void, Never>?
 
-    /// HeyGen 声音库自带的试听（免费）。
-    func play(url: String, id: String) {
-        if playing, current == id { stop(); return }
-        stop()
-        guard let u = URL(string: url) else { return }
+    private func session() {
         #if os(iOS)
         try? AVAudioSession.sharedInstance().setCategory(.playback)
         try? AVAudioSession.sharedInstance().setActive(true)
         #endif
-        let p = AVPlayer(url: u)
+    }
+
+    /// HeyGen 声音库自带的试听（免费）。
+    func play(url: String, id: String, speed: Double = 1) {
+        if current == id, playing || loading { stop(); return }
+        stop()
+        guard let u = URL(string: url) else { return }
+        session()
+        let item = AVPlayerItem(url: u)
+        item.audioTimePitchAlgorithm = .spectral
+        let p = AVPlayer(playerItem: item)
         remote = p
         current = id
         playing = true
-        p.play()
-        Task {
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            let length = (try? await p.currentItem?.asset.load(.duration).seconds) ?? 8
-            try? await Task.sleep(nanoseconds: UInt64(max(1, length.isFinite ? length : 8) * 1_000_000_000))
-            if remote === p { playing = false; current = nil }
+        p.playImmediately(atRate: Float(speed))
+        task = Task { [weak self] in
+            let length = (try? await item.asset.load(.duration).seconds) ?? 8
+            try? await Task.sleep(nanoseconds: UInt64((max(1, length.isFinite ? length : 8) / max(speed, 0.5) + 1.5) * 1_000_000_000))
+            guard !Task.isCancelled, let self, self.remote === p else { return }
+            self.playing = false
+            self.current = nil
         }
     }
 
-    func play(speaker: MoodSpeaker, tone: MoodTone, language: MoodLanguage) {
-        if playing, current == "sample" { stop(); return }
+    /// 用选的声音念一句样例（第一次要花一点钱做出来，之后用缓存）。
+    func play(speaker: MoodSpeaker, tone: MoodTone, language: MoodLanguage, speed: Double = 1) {
+        if current == "sample", playing || loading { stop(); return }
         stop()
         current = "sample"
         error = nil
         loading = true
-        Task {
-            defer { loading = false }
+        task = Task { [weak self] in
             do {
                 let url = try await MoodOpening.preview(speaker: speaker, tone: tone, language: language)
-                #if os(iOS)
-                try? AVAudioSession.sharedInstance().setCategory(.playback)
-                try? AVAudioSession.sharedInstance().setActive(true)
-                #endif
+                // 载入的时候已经换了声音、点了停止：不放。
+                guard !Task.isCancelled, let self else { return }
+                self.loading = false
+                self.session()
                 let p = try AVAudioPlayer(contentsOf: url)
-                player = p
+                p.enableRate = true
+                p.rate = Float(speed)
+                self.player = p
                 p.play()
-                playing = true
-                let length = p.duration
-                try? await Task.sleep(nanoseconds: UInt64((length + 0.2) * 1_000_000_000))
-                if player === p { playing = false }
+                self.playing = true
+                try? await Task.sleep(nanoseconds: UInt64((p.duration / max(speed, 0.5) + 0.2) * 1_000_000_000))
+                guard !Task.isCancelled, self.player === p else { return }
+                self.playing = false
+                self.current = nil
             } catch {
+                guard !Task.isCancelled, let self else { return }
+                self.loading = false
+                self.current = nil
                 self.error = error.localizedDescription
             }
         }
     }
 
+    /// 改了语速：正在放的马上跟着变。
+    func setSpeed(_ speed: Double) {
+        player?.rate = Float(speed)
+        if let remote, remote.rate > 0 { remote.rate = Float(speed) }
+    }
+
     func stop() {
+        task?.cancel()
+        task = nil
         player?.stop()
         player = nil
         remote?.pause()
         remote = nil
         playing = false
+        loading = false
         current = nil
     }
 }
