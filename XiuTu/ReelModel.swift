@@ -256,7 +256,10 @@ final class ReelModel {
     var dreamEffects = false
 
     /// 意境开场：配音的声音、语气、语言，要不要字幕。
-    var moodVoice: MoodVoice = .marin
+    var moodVoice: MoodVoice = .sister
+    /// 选了 HeyGen 的声音就用它，不用人设。
+    var moodHeyGen: HeyGenVoice?
+    var moodSpeaker: MoodSpeaker { moodHeyGen.map { .heygen($0) } ?? .persona(moodVoice) }
     var moodTone: MoodTone = .gentle
     var moodLanguage: MoodLanguage = .zh
     var moodSubtitles = true
@@ -424,7 +427,7 @@ final class ReelModel {
         let film = "\(filmMode)|\(shotPlan?.title ?? "")|\(shotPlan?.shots.count ?? 0)"
         let media = photos.map(\.url.lastPathComponent).joined(separator: ",") + "|" + videos.map(\.url.lastPathComponent).joined(separator: ",")
         let dream = [dreamStyle.rawValue, dreamAnime.rawValue, String(dreamLight), String(dreamScenery), String(dreamEffects)].joined(separator: ",")
-        let mood = [moodVoice.rawValue, moodTone.rawValue, moodLanguage.rawValue, String(moodSubtitles), String(shotPlan?.lines?.count ?? 0)].joined(separator: ",")
+        let mood = [moodVoice.rawValue, moodHeyGen?.id ?? "", moodTone.rawValue, moodLanguage.rawValue, String(moodSubtitles), String(shotPlan?.lines?.count ?? 0)].joined(separator: ",")
         let choices = [motion.rawValue, aspect.rawValue, String(seconds), director.rawValue, camera.rawValue, dream, mood].joined(separator: ",")
         let out = output?.lastPathComponent ?? ""
         return [String(submitted), film, media, text, choices, segs, out].joined(separator: "|")
@@ -464,7 +467,8 @@ final class ReelModel {
                       submitted: submitted, submittedAt: submittedAt, plan: shotPlan, filmMode: filmMode,
                       dream: [dreamStyle.rawValue, dreamAnime.rawValue, dreamLight ? "1" : "0", dreamScenery ? "1" : "0", dreamEffects ? "1" : "0"],
                       model: pinnedModel,
-                      mood: [moodVoice.rawValue, moodTone.rawValue, moodLanguage.rawValue, moodSubtitles ? "1" : "0"])
+                      mood: [moodVoice.rawValue, moodTone.rawValue, moodLanguage.rawValue, moodSubtitles ? "1" : "0",
+                             moodHeyGen.flatMap { try? JSONEncoder().encode($0) }.flatMap { String(data: $0, encoding: .utf8) } ?? ""])
         guard let data = try? JSONEncoder().encode(d) else { return }
         try? data.write(to: folder.appendingPathComponent("draft.json"), options: .atomic)
     }
@@ -492,8 +496,9 @@ final class ReelModel {
         pinnedModel = d.model
         shotPlan = d.plan
         filmMode = d.filmMode ?? true
-        if let mood = d.mood, mood.count == 4 {
-            moodVoice = MoodVoice(rawValue: mood[0]) ?? .marin
+        if let mood = d.mood, mood.count >= 4 {
+            moodVoice = MoodVoice.from(mood[0])
+            moodHeyGen = mood.count > 4 ? mood[4].data(using: .utf8).flatMap { try? JSONDecoder().decode(HeyGenVoice.self, from: $0) } : nil
             moodTone = MoodTone(rawValue: mood[1]) ?? .gentle
             moodLanguage = MoodLanguage(rawValue: mood[2]) ?? .zh
             moodSubtitles = mood[3] == "1"
@@ -642,7 +647,8 @@ final class ReelModel {
         if isFilm, m.imagesField == nil || m.needsVideo { return "\(m.title) 不能按分镜拍，换一个模型。" }
         if kind == .dreamVideo { return nil }
         if kind == .moodOpening {
-            if !AISettings.shared.isConfigured(.openai) { return "独白和配音要用 OpenAI：先在设置里填 OpenAI 的 Key。" }
+            if !AISettings.shared.isConfigured(.openai) { return "独白要用 OpenAI 来写：先在设置里填 OpenAI 的 Key。" }
+            if moodHeyGen != nil, !HeyGen.isConfigured { return "选了 HeyGen 的声音：先在设置里填 HeyGen 的 Key。" }
             return nil
         }
         if kind == .masterShot {
@@ -1221,7 +1227,7 @@ final class ReelModel {
         switch kind {
         case .dreamVideo: detail = dreamStyle.title + " · " + hfModel.title
         case .masterShot: detail = director.title + (isFilm ? " · \(shotPlan?.shots.count ?? 1) 个镜头" : " · 只调影调")
-        case .moodOpening: detail = "\(director.title) · \(moodVoice.female ? "女声" : "男声")\(moodVoice.title) · \(moodLanguage.title)"
+        case .moodOpening: detail = "\(director.title) · \(moodHeyGen.map { "HeyGen \($0.name)" } ?? moodVoice.title) · \(moodLanguage.title)"
         default: detail = hfModel.title + (isSingle ? "" : " · \(keptCount) 段")
         }
         // 作品库里已经有一模一样的（以前取回来过）：不再收一份。
@@ -1616,7 +1622,7 @@ final class ReelModel {
             // 意境开场：配上独白和字幕；配音没做出来就先给没有配音的版本，并说原因。
             if kind == .moodOpening, let lines = shotPlan?.lines, !lines.isEmpty {
                 do {
-                    final = try await MoodOpening.finish(video: dest, lines: lines, voice: moodVoice, tone: moodTone, language: moodLanguage,
+                    final = try await MoodOpening.finish(video: dest, lines: lines, speaker: moodSpeaker, tone: moodTone, language: moodLanguage,
                                                          subtitles: moodSubtitles, size: size, folder: folder)
                 } catch {
                     note = (note.map { $0 + "\n" } ?? "") + "独白配音没做出来，先给你没有配音的版本。原因：\(error.localizedDescription)"

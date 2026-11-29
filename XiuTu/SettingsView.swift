@@ -71,6 +71,17 @@ struct SettingsView: View {
                                 .foregroundStyle(!HFSettings.shared.isConfigured ? Theme.dim : (HFSettings.shared.verified ? Color.green : Color.orange))
                         }
                     }
+                    NavigationLink {
+                        HeyGenSettingsView()
+                    } label: {
+                        HStack {
+                            Text("HeyGen 配音")
+                            Spacer()
+                            Text(HeyGen.isConfigured ? "已填 Key" : "未填 Key")
+                                .font(.caption)
+                                .foregroundStyle(HeyGen.isConfigured ? Color.green : Theme.dim)
+                        }
+                    }
                 } header: {
                     Text("AI Reels 视频")
                 }

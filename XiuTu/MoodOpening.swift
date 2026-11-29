@@ -13,30 +13,171 @@ struct MoodLine: Codable, Equatable, Identifiable {
     var start: Double
 }
 
-/// 配音的声音（OpenAI 语音）。
+/// 配音的音色：按年龄、性格、口音分的人设（OpenAI 语音 + 说明怎么念）。
+/// OpenAI 的底层声音只有十几种，人设靠"念的说明"变出来；要真正不同的人声（台湾本地人、小孩），用 HeyGen 声音库。
 enum MoodVoice: String, CaseIterable, Identifiable {
-    case marin, coral, shimmer, sage, nova, cedar, ash, onyx, ballad, echo
+    // 女生
+    case littleGirl, genki, cheerful, senpai, literary, sister, queen, lazy, taiwanGirl, taiwanSister, hongkong, animeGirl, mom, grandma
+    // 男生
+    case littleBoy, youth, sunny, gentleBoy, poet, magnetic, uncle, taiwanBoy, announcer, grandpa
 
     var id: String { rawValue }
-    var female: Bool { [.marin, .coral, .shimmer, .sage, .nova].contains(self) }
+
+    /// 以前的版本存的是 OpenAI 声音名：对应到人设。
+    static func from(_ raw: String) -> MoodVoice {
+        if let v = MoodVoice(rawValue: raw) { return v }
+        switch raw {
+        case "marin": return .sister
+        case "coral": return .senpai
+        case "shimmer": return .lazy
+        case "sage": return .literary
+        case "nova": return .cheerful
+        case "cedar": return .uncle
+        case "ash": return .sunny
+        case "onyx": return .magnetic
+        case "ballad": return .poet
+        case "echo": return .youth
+        default: return .sister
+        }
+    }
+
+    var female: Bool {
+        switch self {
+        case .littleGirl, .genki, .cheerful, .senpai, .literary, .sister, .queen, .lazy, .taiwanGirl, .taiwanSister, .hongkong, .animeGirl, .mom, .grandma: return true
+        default: return false
+        }
+    }
 
     var title: String {
         switch self {
-        case .marin: return "清澈"
-        case .coral: return "温柔"
-        case .shimmer: return "轻柔"
-        case .sage: return "知性"
-        case .nova: return "明亮"
-        case .cedar: return "沉稳"
-        case .ash: return "清朗"
-        case .onyx: return "低沉"
-        case .ballad: return "深情"
-        case .echo: return "少年"
+        case .littleGirl: return "小女孩"
+        case .genki: return "元气少女"
+        case .cheerful: return "欢快女生"
+        case .senpai: return "温柔学姐"
+        case .literary: return "文艺女生"
+        case .sister: return "成熟姐姐"
+        case .queen: return "知性御姐"
+        case .lazy: return "慵懒姐姐"
+        case .taiwanGirl: return "台湾女生"
+        case .taiwanSister: return "台湾姐姐"
+        case .hongkong: return "港风女声"
+        case .animeGirl: return "日系少女"
+        case .mom: return "温柔妈妈"
+        case .grandma: return "慈祥奶奶"
+        case .littleBoy: return "小男孩"
+        case .youth: return "少年"
+        case .sunny: return "阳光男生"
+        case .gentleBoy: return "温柔学长"
+        case .poet: return "文艺青年"
+        case .magnetic: return "磁性男声"
+        case .uncle: return "沧桑大叔"
+        case .taiwanBoy: return "台湾男生"
+        case .announcer: return "纪录片旁白"
+        case .grandpa: return "老爷爷"
+        }
+    }
+
+    /// 卡片上的一行：年龄 · 性格。
+    var detail: String {
+        switch self {
+        case .littleGirl: return "7 岁左右 · 软软的、天真"
+        case .genki: return "16 岁 · 活泼、爱笑"
+        case .cheerful: return "20 出头 · 开朗、轻快"
+        case .senpai: return "21 岁 · 温柔、体贴"
+        case .literary: return "20 多岁 · 安静、有点气声"
+        case .sister: return "30 岁左右 · 沉稳、温暖"
+        case .queen: return "30 岁 · 冷静、优雅、有距离感"
+        case .lazy: return "深夜感 · 慢、慵懒"
+        case .taiwanGirl: return "20 多岁 · 台湾腔、软萌"
+        case .taiwanSister: return "30 岁 · 台湾腔、温柔大姐姐"
+        case .hongkong: return "港片感 · 带一点粤语口音"
+        case .animeGirl: return "动漫感 · 害羞、轻声"
+        case .mom: return "40 岁 · 温柔、安心"
+        case .grandma: return "70 岁 · 慢、慈祥"
+        case .littleBoy: return "8 岁左右 · 稚气、认真"
+        case .youth: return "16 岁 · 清亮、真诚"
+        case .sunny: return "22 岁 · 阳光、亲切"
+        case .gentleBoy: return "20 多岁 · 轻声、温柔"
+        case .poet: return "20 多岁 · 忧郁、内敛"
+        case .magnetic: return "低沉 · 深夜电台"
+        case .uncle: return "45 岁 · 略沙哑、讲故事"
+        case .taiwanBoy: return "20 多岁 · 台湾腔、斯文"
+        case .announcer: return "标准 · 浑厚、纪录片"
+        case .grandpa: return "70 岁 · 慢、温和、有颗粒感"
+        }
+    }
+
+    /// 用哪个 OpenAI 底层声音。
+    var base: String {
+        switch self {
+        case .littleGirl, .animeGirl: return "shimmer"
+        case .genki, .cheerful: return "nova"
+        case .senpai, .taiwanGirl, .mom: return "coral"
+        case .literary, .queen, .hongkong, .grandma: return "sage"
+        case .sister, .taiwanSister: return "marin"
+        case .lazy: return "shimmer"
+        case .littleBoy, .youth: return "echo"
+        case .sunny, .taiwanBoy: return "ash"
+        case .gentleBoy, .poet: return "ballad"
+        case .magnetic, .announcer: return "onyx"
+        case .uncle, .grandpa: return "cedar"
         }
     }
 
     /// 老型号不认新声音时换成的。
-    var fallback: String { female ? "nova" : "onyx" }
+    var fallback: String {
+        ["alloy", "ash", "coral", "echo", "fable", "onyx", "nova", "sage", "shimmer"].contains(base) ? base : (female ? "nova" : "onyx")
+    }
+
+    /// 告诉配音模型这是个什么样的人。
+    var persona: String {
+        switch self {
+        case .littleGirl: return "A little girl about 7 years old: small, high, soft and innocent voice, a little childish, curious."
+        case .genki: return "A lively 16-year-old girl: bright, bouncy and energetic, smiling while she talks."
+        case .cheerful: return "A cheerful young woman in her early twenties: upbeat, light and warm, a smile in every line."
+        case .senpai: return "A gentle college senior around 21: soft, caring and kind, like talking to a younger friend."
+        case .literary: return "A quiet, literary young woman: thoughtful, airy and slightly breathy, a reader of poems."
+        case .sister: return "A mature woman around 30: calm, warm and grounded, a slightly lower voice, like a dependable older sister."
+        case .queen: return "A confident, elegant woman around 30: cool, low and composed, a little aloof but refined."
+        case .lazy: return "A relaxed woman late at night: slow, lazy and a little sleepy, soft and smoky."
+        case .taiwanGirl: return "A young Taiwanese woman in her twenties speaking with a soft Taiwan Mandarin accent (台湾腔): sweet, light, gentle rising intonation, no retroflex 'r' sounds."
+        case .taiwanSister: return "A Taiwanese woman around 30 with a gentle Taiwan Mandarin accent (台湾腔): warm and caring like a big sister, soft endings, no retroflex 'r' sounds."
+        case .hongkong: return "A woman from Hong Kong speaking Mandarin with a light Cantonese accent, like a retro 1990s Hong Kong film: cool, a little melancholic."
+        case .animeGirl: return "A shy, soft-spoken young girl in a Japanese anime style: light, delicate, a little hesitant."
+        case .mom: return "A warm mother around 40: tender, reassuring and patient."
+        case .grandma: return "A kind grandmother about 70: slow, warm, slightly shaky and soft."
+        case .littleBoy: return "A little boy about 8 years old: young, earnest and a bit childish, clear high voice."
+        case .youth: return "A teenage boy about 16: clear, earnest and sincere, a slightly unbroken young voice."
+        case .sunny: return "A sunny young man around 22: friendly, bright and easygoing."
+        case .gentleBoy: return "A gentle, soft-spoken young man in his twenties: quiet and kind."
+        case .poet: return "A melancholic, poetic young man: soft, introspective, a little wistful."
+        case .magnetic: return "A deep, magnetic baritone like a late-night radio host: slow and intimate."
+        case .uncle: return "A weathered man around 45: slightly husky, unhurried, like telling an old story."
+        case .taiwanBoy: return "A young Taiwanese man with a soft Taiwan Mandarin accent (台湾腔): gentle and well-mannered, no retroflex 'r' sounds."
+        case .announcer: return "A rich, standard Mandarin documentary narrator: full, warm and steady."
+        case .grandpa: return "A kind old man about 70: slow, gentle and slightly gravelly."
+        }
+    }
+}
+
+/// 谁来念：OpenAI 人设，或者 HeyGen 的一个声音。
+enum MoodSpeaker: Equatable {
+    case persona(MoodVoice)
+    case heygen(HeyGenVoice)
+
+    var title: String {
+        switch self {
+        case .persona(let v): return v.title
+        case .heygen(let v): return v.name
+        }
+    }
+
+    var cacheKey: String {
+        switch self {
+        case .persona(let v): return "oa-" + v.rawValue
+        case .heygen(let v): return "hg-" + v.id
+        }
+    }
 }
 
 /// 念的语气。
@@ -278,14 +419,16 @@ enum MoodOpening {
 
     // MARK: 配音（OpenAI 语音）
 
-    /// 念一句，返回 WAV。新型号认语气说明；老型号不认就去掉语气、换老声音。
-    static func speech(_ text: String, voice: MoodVoice, tone: MoodTone, language: MoodLanguage) async throws -> Data {
+    /// 念一句，返回 WAV。HeyGen 声音走 HeyGen；人设走 OpenAI（新型号认人设和语气说明，老型号不认就换老声音）。
+    static func speech(_ text: String, speaker: MoodSpeaker, tone: MoodTone, language: MoodLanguage) async throws -> Data {
+        if case .heygen(let voice) = speaker { return try await HeyGen.speech(text, voice: voice, language: language) }
+        guard case .persona(let voice) = speaker else { throw AIError(text: "没有选声音。") }
         guard aiAllowed, let endpoint = await MainActor.run(body: { AISettings.shared.isConfigured(.openai) ? AISettings.shared.endpoint(.openai) : nil }) else {
             throw AIError(text: "配音要用 OpenAI：先在设置里填 OpenAI 的 Key。")
         }
         let attempts: [[String: Any]] = [
-            ["model": "gpt-4o-mini-tts", "voice": voice.rawValue, "input": text, "response_format": "wav",
-             "instructions": "Speak in \(language.english). " + tone.english + " Slow pace with natural pauses, like the voice-over at the opening of a film."],
+            ["model": "gpt-4o-mini-tts", "voice": voice.base, "input": text, "response_format": "wav",
+             "instructions": "Speak in \(language.english). Character: \(voice.persona) Delivery: \(tone.english) Slow pace with natural pauses, like the voice-over at the opening of a film."],
             ["model": "tts-1-hd", "voice": voice.fallback, "input": text, "response_format": "wav", "speed": 0.92],
         ]
         var last: Error = AIError(text: "配音没做出来。")
@@ -308,12 +451,12 @@ enum MoodOpening {
     }
 
     /// 试听：念一句样例，存在缓存里，同样的声音、语气、语言不再花钱。
-    static func preview(voice: MoodVoice, tone: MoodTone, language: MoodLanguage) async throws -> URL {
+    static func preview(speaker: MoodSpeaker, tone: MoodTone, language: MoodLanguage) async throws -> URL {
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("MoodVoice", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let file = dir.appendingPathComponent("\(voice.rawValue)-\(tone.rawValue)-\(language.rawValue)\(HFSettings.mockFlag ? "-mock" : "").wav")
+        let file = dir.appendingPathComponent("\(speaker.cacheKey)-\(tone.rawValue)-\(language.rawValue)\(HFSettings.mockFlag || HeyGen.mock ? "-mock" : "").wav")
         if FileManager.default.fileExists(atPath: file.path) { return file }
-        let data = try await speech(language.sample, voice: voice, tone: tone, language: language)
+        let data = try await speech(language.sample, speaker: speaker, tone: tone, language: language)
         try data.write(to: file)
         return file
     }
@@ -321,7 +464,7 @@ enum MoodOpening {
     // MARK: 合成：配音 + 字幕 + 黑场淡入淡出
 
     /// 拼好的整条加上独白配音和字幕，另存一个文件。
-    static func finish(video: URL, lines: [MoodLine], voice: MoodVoice, tone: MoodTone, language: MoodLanguage,
+    static func finish(video: URL, lines: [MoodLine], speaker: MoodSpeaker, tone: MoodTone, language: MoodLanguage,
                        subtitles: Bool, size: CGSize, folder: URL) async throws -> URL {
         let asset = AVURLAsset(url: video)
         let duration = try await asset.load(.duration)
@@ -329,10 +472,10 @@ enum MoodOpening {
         // 1. 每句配音（同一句、同一个声音存过就不再花钱）。
         var clips: [(MoodLine, URL, Double)] = []
         for line in lines {
-            let key = "\(voice.rawValue)-\(tone.rawValue)-\(language.rawValue)-\(abs(line.text.hashValue))"
+            let key = "\(speaker.cacheKey)-\(tone.rawValue)-\(language.rawValue)-\(line.text)"
             let file = folder.appendingPathComponent("voice-\(stableName(key)).wav")
             if !FileManager.default.fileExists(atPath: file.path) {
-                let data = try await speech(line.text, voice: voice, tone: tone, language: language)
+                let data = try await speech(line.text, speaker: speaker, tone: tone, language: language)
                 try data.write(to: file)
             }
             let length = (try? await AVURLAsset(url: file).load(.duration).seconds) ?? 0
@@ -478,14 +621,42 @@ final class MoodPreviewPlayer {
     var error: String?
     @ObservationIgnored private var player: AVAudioPlayer?
 
-    func play(voice: MoodVoice, tone: MoodTone, language: MoodLanguage) {
-        if playing { stop(); return }
+    /// 正在放的是哪个（列表里每个声音自己的试听按钮用）。
+    var current: String?
+    @ObservationIgnored private var remote: AVPlayer?
+
+    /// HeyGen 声音库自带的试听（免费）。
+    func play(url: String, id: String) {
+        if playing, current == id { stop(); return }
+        stop()
+        guard let u = URL(string: url) else { return }
+        #if os(iOS)
+        try? AVAudioSession.sharedInstance().setCategory(.playback)
+        try? AVAudioSession.sharedInstance().setActive(true)
+        #endif
+        let p = AVPlayer(url: u)
+        remote = p
+        current = id
+        playing = true
+        p.play()
+        Task {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            let length = (try? await p.currentItem?.asset.load(.duration).seconds) ?? 8
+            try? await Task.sleep(nanoseconds: UInt64(max(1, length.isFinite ? length : 8) * 1_000_000_000))
+            if remote === p { playing = false; current = nil }
+        }
+    }
+
+    func play(speaker: MoodSpeaker, tone: MoodTone, language: MoodLanguage) {
+        if playing, current == "sample" { stop(); return }
+        stop()
+        current = "sample"
         error = nil
         loading = true
         Task {
             defer { loading = false }
             do {
-                let url = try await MoodOpening.preview(voice: voice, tone: tone, language: language)
+                let url = try await MoodOpening.preview(speaker: speaker, tone: tone, language: language)
                 #if os(iOS)
                 try? AVAudioSession.sharedInstance().setCategory(.playback)
                 try? AVAudioSession.sharedInstance().setActive(true)
@@ -506,6 +677,9 @@ final class MoodPreviewPlayer {
     func stop() {
         player?.stop()
         player = nil
+        remote?.pause()
+        remote = nil
         playing = false
+        current = nil
     }
 }

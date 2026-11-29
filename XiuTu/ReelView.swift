@@ -195,6 +195,9 @@ struct ReelView: View {
                 }
             }
             if let v = env["XIUTU_REEL_VIDEO"] { model.addVideos([URL(fileURLWithPath: v)]) }
+            if let id = env["XIUTU_MOOD_HEYGEN"] {
+                model.moodHeyGen = HeyGenVoice(id: id, name: "小雯", language: "zh", locale: "zh-TW", gender: "female", tags: nil, preview: nil, own: false)
+            }
             if let s = env["XIUTU_REEL_SECONDS"].flatMap(Int.init) {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { model.seconds = s }
             }
@@ -753,72 +756,8 @@ struct ReelView: View {
         .disabled(model.running)
     }
 
-    /// 意境开场的配音：男声女声、哪个声音、语气、语言、字幕，能试听。
-    private var voicePicker: some View {
-        let female = model.moodVoice.female
-        let preview = MoodPreviewPlayer.shared
-        return ReelSection(title: "配音") {
-            ReelSegmented(options: [.init(value: true, title: "女声"), .init(value: false, title: "男声")], selection: female) { f in
-                guard f != female else { return }
-                model.moodVoice = MoodVoice.allCases.first { $0.female == f } ?? .marin
-                preview.stop()
-            }
-            HScroll {
-                HRow(spacing: 8) {
-                    ForEach(MoodVoice.allCases.filter { $0.female == female }) { v in
-                        Chip(title: v.title, symbol: "waveform", selected: model.moodVoice == v) {
-                            model.moodVoice = v
-                            preview.stop()
-                        }
-                    }
-                }
-            }
-            HScroll {
-                HRow(spacing: 8) {
-                    ForEach(MoodTone.allCases) { t in
-                        Chip(title: t.title, symbol: nil, selected: model.moodTone == t) {
-                            model.moodTone = t
-                            preview.stop()
-                        }
-                    }
-                }
-            }
-            ReelSegmented(options: MoodLanguage.allCases.map { .init(value: $0, title: $0.title) }, selection: model.moodLanguage) {
-                if $0 != model.moodLanguage { model.dropPlan() }
-                model.moodLanguage = $0
-                preview.stop()
-            }
-            HStack(spacing: 8) {
-                Button { preview.play(voice: model.moodVoice, tone: model.moodTone, language: model.moodLanguage) } label: {
-                    HStack(spacing: 8) {
-                        if preview.loading { ProgressView().controlSize(.small).tint(.white) } else {
-                            Image(systemName: preview.playing ? "stop.fill" : "play.fill").font(.system(size: 12, weight: .bold))
-                        }
-                        Text(preview.playing ? "停止" : "试听").font(.system(size: 13, weight: .semibold))
-                    }
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity, minHeight: 36)
-                    .background(Theme.chip, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .disabled(preview.loading)
-                Button { model.moodSubtitles.toggle() } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: model.moodSubtitles ? "checkmark.square.fill" : "square").font(.system(size: 14))
-                            .foregroundStyle(model.moodSubtitles ? Theme.accent : Theme.dim)
-                        Text("字幕").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 36)
-                    .background(Theme.chip, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-                .buttonStyle(.plain)
-            }
-            if let error = preview.error {
-                Text(error).font(.system(size: 12)).foregroundStyle(Color(red: 1, green: 0.45, blue: 0.4)).fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .disabled(model.running)
-    }
+    /// 意境开场的配音（MoodVoiceUI.swift）。
+    private var voicePicker: some View { MoodVoicePanel(model: model) }
 
     /// 名师镜头：导演色卡 + 电影机（下拉）。
     private var masterPicker: some View {
