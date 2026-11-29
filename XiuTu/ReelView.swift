@@ -195,6 +195,9 @@ struct ReelView: View {
                 }
             }
             if let v = env["XIUTU_REEL_VIDEO"] { model.addVideos([URL(fileURLWithPath: v)]) }
+            if let s = env["XIUTU_REEL_SECONDS"].flatMap(Int.init) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { model.seconds = s }
+            }
             if env["XIUTU_AUTORUN"] != nil, kind == .text || ((kind == .masterShot || kind == .dreamVideo) && env["XIUTU_REEL_VIDEO"] != nil) {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { generate() }
             }

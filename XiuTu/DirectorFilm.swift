@@ -31,9 +31,11 @@ enum DirectorFilm {
     // MARK: 关键帧
 
     /// 从视频里均匀抽几帧（人物、场景的参考，也给 AI 看）。
-    static func keyframes(_ url: URL, count: Int = 4) async -> [CGImage] {
+    static func keyframes(_ url: URL, count: Int? = nil) async -> [CGImage] {
         let asset = AVURLAsset(url: url)
         guard let length = try? await asset.load(.duration).seconds, length > 0 else { return [] }
+        // 长视频多抽几帧，AI 才看得到整段发生了什么。
+        let count = count ?? (length > 15 ? 6 : 4)
         let gen = AVAssetImageGenerator(asset: asset)
         gen.appliesPreferredTrackTransform = true
         gen.maximumSize = CGSize(width: 1280, height: 1280)
@@ -85,6 +87,9 @@ enum DirectorFilm {
             This is NOT about writing a full story: just give it real cinematic shot design and a hint of feeling, the way you would film this moment — composition, shot size, camera movement, lens, lighting and pacing in your signature style, so even a few seconds feel like a moment from one of your films. Do not just copy the original framing.
             Use \(shotRange(seconds)) shot(s).
             """
+            if seconds > 20 {
+                ask += "\nFor a film this long, let the shots flow as one gentle sequence (an opening, a middle and an ending) built from what happens in the video: new angles, shot sizes and moments, never the same shot twice."
+            }
             if let cam = camera.english { ask += "\nShoot it on a \(cam)." }
             let more = extra.trimmingCharacters(in: .whitespacesAndNewlines)
             if !more.isEmpty { ask += "\nThe user also wants: \(more)" }
@@ -92,7 +97,7 @@ enum DirectorFilm {
 
             Return JSON only, no markdown:
             {"idea_zh": "一句中文：这段镜头想要的感觉（不要编故事）", "shots": [{"seconds": 3, "zh": "中文一句：景别、运镜、人物在做什么", "en": "English prompt for a video model: shot size, camera move, the same person doing what, lighting and mood"}]}
-            Each shot at least 2 seconds; the seconds must add up to \(seconds).
+            Each shot 2 to 10 seconds (never more than 15); the seconds must add up to \(seconds).
             """
             if let text = try? await AIClient.look(endpoint, prompt: ask, jpeg: sheet), var plan = parse(text, seconds: seconds) {
                 plan.people = people
@@ -107,7 +112,7 @@ enum DirectorFilm {
               let data = String(text[start...end]).data(using: .utf8),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let list = json["shots"] as? [[String: Any]], !list.isEmpty else { return nil }
-        var shots = list.prefix(8).compactMap { s -> ShotPlan.Shot? in
+        var shots = list.prefix(12).compactMap { s -> ShotPlan.Shot? in
             guard let en = s["en"] as? String, !en.isEmpty else { return nil }
             let sec = (s["seconds"] as? Int) ?? Int((s["seconds"] as? Double) ?? 3)
             return ShotPlan.Shot(seconds: max(2, min(10, sec)), zh: (s["zh"] as? String) ?? en, en: en)
@@ -124,7 +129,8 @@ enum DirectorFilm {
         case ..<7: return "1 or 2"
         case ..<13: return "2 or 3"
         case ..<25: return "3 or 4"
-        default: return "4 to 6"
+        case ..<40: return "5 to 7"
+        default: return "7 to 10"
         }
     }
 
@@ -133,22 +139,32 @@ enum DirectorFilm {
         case ..<7: return 2
         case ..<13: return 3
         case ..<25: return 4
-        default: return 6
+        case ..<40: return 7
+        default: return 10
         }
     }
 
     /// 镜头时长加起来对上片长。
+    static let maxShot = 15
+
     static func fit(_ shots: inout [ShotPlan.Shot], to seconds: Int) {
         guard !shots.isEmpty else { return }
         // 片长短就少几个镜头（每个至少 2 秒）：去掉后面的，留下最后的收尾镜头。
         while shots.count > 1, shots.count * 2 > seconds || shots.count > maxShots(seconds) {
             shots.remove(at: max(0, shots.count - 2))
         }
+        // 镜头太少、每个 15 秒也凑不满片长：把最长的镜头拆成两段接着拍。
+        while shots.count * maxShot < seconds, let k = shots.indices.max(by: { shots[$0].seconds < shots[$1].seconds }) {
+            let s = shots[k]
+            shots.insert(ShotPlan.Shot(seconds: s.seconds, zh: s.zh + "（接上）", en: "Continuing the previous shot: " + s.en), at: k + 1)
+        }
         var diff = seconds - shots.reduce(0) { $0 + $1.seconds }
         var i = 0
-        while diff != 0, i < 200 {
+        // 每个镜头最长 15 秒（视频平台一次最多拍 15 秒）。
+        while diff != 0, i < 2000 {
             let k = i % shots.count
-            if diff > 0 { shots[k].seconds += 1; diff -= 1 } else if shots[k].seconds > 2 { shots[k].seconds -= 1; diff += 1 }
+            if diff > 0, shots.allSatisfy({ $0.seconds >= maxShot }) { break }
+            if diff > 0 { if shots[k].seconds < maxShot { shots[k].seconds += 1; diff -= 1 } } else if shots[k].seconds > 2 { shots[k].seconds -= 1; diff += 1 }
             i += 1
         }
     }
@@ -213,6 +229,17 @@ enum DirectorFilm {
             sum += shot.seconds
         }
         if !cur.isEmpty { out.append(cur) }
+        // 太短、模型不收的一段（MiniMax 至少 5 秒）：能并进前一段就并进去，免得被拉长。
+        let length = { (c: [Int]) in c.reduce(0) { $0 + plan.shots[$1].seconds } }
+        var k = out.count - 1
+        while k > 0 {
+            if length(out[k]) < model.minSeconds, length(out[k - 1]) + length(out[k]) <= maxSeconds,
+               out[k - 1].count + out[k].count <= maxShots {
+                out[k - 1] += out[k]
+                out.remove(at: k)
+            }
+            k -= 1
+        }
         return out
     }
 
