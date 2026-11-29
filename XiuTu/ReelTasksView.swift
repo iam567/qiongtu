@@ -20,6 +20,8 @@ struct ReelTasksView: View {
     @State private var picked: Set<UUID> = []
     /// 要删的没做完的任务。
     @State private var confirmJob: ReelModel?
+    /// 全部文件（每个任务文件夹里的每个视频）。
+    @State private var showFiles = false
 
     private let columns = [GridItem(.adaptive(minimum: Platform.isMac ? 170 : 150), spacing: 12)]
 
@@ -30,9 +32,14 @@ struct ReelTasksView: View {
                     Image(systemName: asSheet ? "xmark" : "chevron.left").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44)
                 }
                 .buttonStyle(.plain)
+                Color.clear.frame(width: 44, height: 44)
                 Spacer()
                 Text("后台任务").font(.system(size: 16, weight: .bold))
                 Spacer()
+                Button { showFiles = true } label: {
+                    Image(systemName: "folder").font(.system(size: 16, weight: .semibold)).frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
                 if library.items.isEmpty {
                     Color.clear.frame(width: 44, height: 44)
                 } else {
@@ -93,6 +100,10 @@ struct ReelTasksView: View {
         .toolbar(.hidden, for: .navigationBar)
         .navigationBarBackButtonHidden(true)
         .sheet(item: $playing) { item in ReelWorkPlayer(item: item) }
+        .sheet(isPresented: $showFiles) { ReelFilesView() }
+        #if DEBUG
+        .onAppear { if ProcessInfo.processInfo.environment["XIUTU_SHOW_FILES"] != nil { showFiles = true } }
+        #endif
         .confirmationDialog(confirmDelete.map { $0.count > 1 ? "删除这 \($0.count) 条视频？删了就找不回来了。" : "删除这条视频？删了就找不回来了。" } ?? "",
                             isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }),
                             titleVisibility: .visible) {

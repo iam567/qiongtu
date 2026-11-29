@@ -135,6 +135,7 @@ struct MacRootView: View {
                let kind = ReelKind(rawValue: String(s.dropFirst(5))) {
                 screen = .reel(kind, id: UUID())
             }
+            if ProcessInfo.processInfo.environment["XIUTU_SCREEN"] == "tasks" { screen = .reelTasks }
             #endif
         }
         .onChange(of: session.page) {

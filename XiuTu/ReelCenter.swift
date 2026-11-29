@@ -100,6 +100,8 @@ final class ReelCenter {
             }
         }
         jobs.sort { ($0.submittedAt ?? .distantPast) > ($1.submittedAt ?? .distantPast) }
+        // 出了成片却不在作品里的（以前被误当成重复的）放回来。
+        Task { await ReelLibrary.shared.recoverMissing() }
         #if DEBUG
         // 调试：已做好的意境开场按新语速重新配音。
         if let v = ProcessInfo.processInfo.environment["XIUTU_REVOICE_SPEED"].flatMap(Double.init) {
@@ -182,10 +184,11 @@ final class ReelLibrary {
            let list = try? JSONDecoder().decode([ReelWork].self, from: data) {
             items = list.filter { FileManager.default.fileExists(atPath: folder.appendingPathComponent($0.file).path) }
         }
+        loadDeleted()
         removeDuplicates()
     }
 
-    /// 以前每次打开 App 会把同一条重复收进来：内容一模一样的只留最早那条。
+    /// 以前每次打开 App 会把同一条重复收进来：文件一模一样的只留最早那条（只比文件内容，封面像不算——意境开场开头都是黑场）。
     private func removeDuplicates() {
         var keep: [ReelWork] = [], dropped: [ReelWork] = []
         for item in items.sorted(by: { $0.date < $1.date }) {
@@ -201,24 +204,82 @@ final class ReelLibrary {
         save()
     }
 
-    /// 同一种做法、同样长，视频或封面一模一样（重新拼接过的视频字节会不同，封面相同）。
+    /// 同一个任务做的，或者视频文件一模一样。
     private func looksSame(_ a: ReelWork, _ b: ReelWork) -> Bool {
         guard a.kind == b.kind, abs(a.seconds - b.seconds) < 0.1 else { return false }
-        if Self.sameFile(url(a), url(b)) { return true }
-        guard let ta = a.thumb, let tb = b.thumb else { return false }
-        return Self.sameFile(folder.appendingPathComponent(ta), folder.appendingPathComponent(tb))
+        return Self.sameFile(url(a), url(b))
     }
 
-    /// 这个任务做的、或者和这条视频一模一样的作品已经收过了：返回那条的 id。
+    /// 这个任务做的、或者和这条视频文件一模一样的作品已经收过了：返回那条的 id。
     func existing(job: UUID, video: URL, kind: ReelKind, detail: String) async -> UUID? {
         if let hit = items.first(where: { $0.job == job }) { return hit.id }
-        let (seconds, thumb) = await Self.preview(video)
-        return items.first { item in
-            guard item.kind == kind.rawValue, abs(item.seconds - seconds) < 0.1 else { return false }
-            if Self.sameFile(url(item), video) { return true }
-            guard let thumb, let t = item.thumb, let data = try? Data(contentsOf: folder.appendingPathComponent(t)) else { return false }
-            return data == thumb
-        }?.id
+        return items.first { $0.kind == kind.rawValue && $0.job == nil && Self.sameFile(url($0), video) }?.id
+    }
+
+    /// 删过的作品是哪些任务做的（启动时找回不把它们再放回来）。
+    private var deletedJobs: Set<UUID> = []
+    private var deletedFile: URL { folder.appendingPathComponent("deleted.json") }
+
+    private func loadDeleted() {
+        if let data = try? Data(contentsOf: deletedFile), let list = try? JSONDecoder().decode([UUID].self, from: data) { deletedJobs = Set(list) }
+    }
+
+    private func saveDeleted() {
+        if let data = try? JSONEncoder().encode(Array(deletedJobs)) { try? data.write(to: deletedFile, options: .atomic) }
+    }
+
+    func isDeleted(job: UUID) -> Bool { deletedJobs.contains(job) }
+
+    /// 这个任务的成片在不在作品里。
+    func contains(job: UUID) -> Bool { items.contains { $0.job == job } }
+
+    /// 任务文件夹里出了成片、作品里却没有的（以前被误当成重复的、收的时候出错的）：放回作品里。删过的不放。
+    func recoverMissing() async -> Int {
+        var added = 0
+        // 这个版本以前删作品没记下来：第一次运行时，草稿指着的作品已经不在了的，当成用户删的（"全部文件"里还能手动找回）。
+        if !FileManager.default.fileExists(atPath: deletedFile.path) {
+            for kind in ReelKind.allCases {
+                for job in ReelModel.draftFiles(kind) where job.output != nil {
+                    if let lid = job.libraryID, !items.contains(where: { $0.id == lid }) { deletedJobs.insert(job.id) }
+                }
+            }
+            saveDeleted()
+        }
+        for kind in ReelKind.allCases {
+            for job in ReelModel.draftFiles(kind) {
+                guard let output = job.output, !deletedJobs.contains(job.id), !items.contains(where: { $0.job == job.id }) else { continue }
+                // 以前收的没记任务编号：文件一样、或者草稿指着它而且时间对得上，就认作这一条。
+                let date = (try? FileManager.default.attributesOfItem(atPath: output.path))?[.modificationDate] as? Date ?? Date()
+                if let i = items.firstIndex(where: { $0.job == nil && ($0.id == job.libraryID && abs($0.date.timeIntervalSince(date)) < 900 || Self.sameFile(url($0), output)) }) {
+                    items[i].job = job.id
+                    save()
+                    continue
+                }
+                if await add(video: output, kind: kind, detail: "找回 · \(kind.title)", job: job.id, date: date) != nil { added += 1 }
+            }
+        }
+        return added
+    }
+
+    /// 作品文件夹里有视频、清单里却没登记的。
+    func unlisted() -> [URL] {
+        let names = Set(items.map(\.file))
+        let all = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return all.filter { $0.hasSuffix(".mp4") && !names.contains($0) }.map { folder.appendingPathComponent($0) }
+    }
+
+    /// 把一个文件放回作品里（全部文件页手动点的）。
+    @discardableResult
+    func restore(_ file: URL, kind: ReelKind, job: UUID?, label: String) async -> UUID? {
+        if let job { deletedJobs.remove(job); saveDeleted() }
+        if let hit = items.first(where: { Self.sameFile(url($0), file) }) { return hit.id }
+        let date = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date ?? Date()
+        // 同一个任务已经有一条（比如成片）：手动放回的别的版本另收一条，不换掉它。
+        let taken = job.map { j in items.contains { $0.job == j } } ?? false
+        let id = await add(video: file, kind: kind, detail: "找回 · \(label)", job: taken ? nil : job, date: date)
+        // 作品文件夹里没登记的那个文件：已经收成新的一条，原来那个去掉。
+        if id != nil, file.deletingLastPathComponent().standardizedFileURL == folder.standardizedFileURL { try? FileManager.default.removeItem(at: file) }
+        return id
     }
 
     /// 视频长度和封面（JPEG）。
@@ -248,22 +309,29 @@ final class ReelLibrary {
 
     /// 收进一条（replacing = 同一个任务剪辑后重新拼的，换掉原来那条）。返回作品的 id。
     @discardableResult
-    func add(video: URL, kind: ReelKind, detail: String, replacing: UUID? = nil, job: UUID? = nil) async -> UUID? {
-        let id = replacing.flatMap { r in items.contains { $0.id == r } ? r : nil } ?? UUID()
+    func add(video: URL, kind: ReelKind, detail: String, replacing: UUID? = nil, job: UUID? = nil, date: Date = Date()) async -> UUID? {
+        // 只换掉同一个任务的那条；指着别的任务的作品（以前误判重复留下的）就另收一条，不能把别人的覆盖掉。
+        let id = replacing.flatMap { r in items.contains { $0.id == r && ($0.job == nil || $0.job == job) } ? r : nil } ?? UUID()
         let file = id.uuidString + ".mp4", thumb = id.uuidString + ".jpg"
         let dest = folder.appendingPathComponent(file)
         try? FileManager.default.removeItem(at: dest)
         guard (try? FileManager.default.copyItem(at: video, to: dest)) != nil else { return nil }
         let (seconds, jpeg) = await Self.preview(dest)
         try? jpeg?.write(to: folder.appendingPathComponent(thumb))
-        let work = ReelWork(id: id, kind: kind.rawValue, detail: detail, date: Date(), file: file, thumb: thumb, seconds: seconds, job: job)
+        if let job, deletedJobs.remove(job) != nil { saveDeleted() }
+        let work = ReelWork(id: id, kind: kind.rawValue, detail: detail, date: date, file: file, thumb: thumb, seconds: seconds, job: job)
         items.removeAll { $0.id == id }
         items.insert(work, at: 0)
+        items.sort { $0.date > $1.date }
         save()
         return id
     }
 
     func remove(_ item: ReelWork) {
+        if let job = item.job {
+            deletedJobs.insert(job)
+            saveDeleted()
+        }
         try? FileManager.default.removeItem(at: url(item))
         if let t = item.thumb { try? FileManager.default.removeItem(at: folder.appendingPathComponent(t)) }
         items.removeAll { $0.id == item.id }

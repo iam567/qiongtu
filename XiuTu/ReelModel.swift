@@ -414,6 +414,62 @@ final class ReelModel {
         .sorted { $0.saved > $1.saved }
     }
 
+    /// 一个任务文件夹里的视频（"全部文件"页和启动时找回作品用）。
+    struct DraftFiles: Identifiable {
+        struct File: Identifiable {
+            let url: URL
+            let label: String
+            let date: Date
+            let size: Int
+            var id: String { url.path }
+        }
+        let kind: ReelKind
+        let id: UUID
+        let folder: URL
+        let saved: Date
+        /// 成片（文件还在才给）。
+        let output: URL?
+        let libraryID: UUID?
+        let files: [File]
+    }
+
+    /// 某种做法所有任务文件夹里的视频，新的在前。草稿读不出来的文件夹也列出来（文件一个不漏）。
+    nonisolated static func draftFiles(_ kind: ReelKind) -> [DraftFiles] {
+        let fm = FileManager.default
+        let root = draftRoot(kind)
+        let dirs = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        return dirs.compactMap { dir -> DraftFiles? in
+            guard let id = UUID(uuidString: dir.lastPathComponent) else { return nil }
+            let d = (try? Data(contentsOf: dir.appendingPathComponent("draft.json"))).flatMap { try? JSONDecoder().decode(Draft.self, from: $0) }
+            let names = (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
+            let clips = Dictionary((d?.segments ?? []).enumerated().compactMap { i, s in s.clip.map { ($0, i) } }, uniquingKeysWith: { a, _ in a })
+            var files: [(DraftFiles.File, Int)] = []
+            for name in names where ["mp4", "mov", "m4v"].contains((name as NSString).pathExtension.lowercased()) {
+                let url = dir.appendingPathComponent(name)
+                let attrs = try? fm.attributesOfItem(atPath: url.path)
+                let size = attrs?[.size] as? Int ?? 0
+                guard size > 1000 else { continue }
+                let date = attrs?[.modificationDate] as? Date ?? .distantPast
+                let label: String, rank: Int
+                if name == d?.output { (label, rank) = ("成片", 0) }
+                else if name.hasPrefix("配乐") { (label, rank) = ("配乐版", 1) }
+                else if name.hasPrefix("意境开场") { (label, rank) = ("配音版", 2) }
+                else if name == d?.voice?.first || name.hasPrefix("AI Reels") { (label, rank) = ("拼接版", 3) }
+                else if let i = clips[name] { (label, rank) = ("第 \(i + 1) 段", 10 + i) }
+                else if d?.videos.contains(name) == true { (label, rank) = ("原视频", 900) }
+                else { (label, rank) = ("其他视频", 500) }
+                files.append((DraftFiles.File(url: url, label: label, date: date, size: size), rank))
+            }
+            guard !files.isEmpty else { return nil }
+            files.sort { $0.1 != $1.1 ? $0.1 < $1.1 : $0.0.date > $1.0.date }
+            let output = d?.output.map { dir.appendingPathComponent($0) }.flatMap { fm.fileExists(atPath: $0.path) ? $0 : nil }
+            let newest = files.map(\.0.date).max() ?? .distantPast
+            return DraftFiles(kind: kind, id: id, folder: dir, saved: max(d?.saved ?? .distantPast, newest), output: output,
+                              libraryID: d?.libraryID, files: files.map(\.0))
+        }
+        .sorted { $0.saved > $1.saved }
+    }
+
     /// 以前一种做法只有一份草稿（直接放在 <做法> 文件夹里）：搬进一个编号文件夹。
     nonisolated private static func migrateLegacy(_ kind: ReelKind) {
         let fm = FileManager.default
@@ -1271,6 +1327,13 @@ final class ReelModel {
         case .masterShot: detail = director.title + (isFilm ? " · \(shotPlan?.shots.count ?? 1) 个镜头" : " · 只调影调")
         case .moodOpening: detail = "\(director.title) · \(moodHeyGen.map { "HeyGen \($0.name)" } ?? moodVoice.title) · \(moodLanguage.title)"
         default: detail = hfModel.title + (isSingle ? "" : " · \(keptCount) 段")
+        }
+        // 认准这个任务自己的那条；指着别的任务的作品（以前误判重复留下的）不算。
+        let library = ReelLibrary.shared
+        if let mine = library.items.first(where: { $0.job == id }) {
+            libraryID = mine.id
+        } else if let lid = libraryID, library.items.contains(where: { $0.id == lid && $0.job != nil && $0.job != id }) {
+            libraryID = nil
         }
         // 作品库里已经有一模一样的（以前取回来过）：不再收一份。
         if libraryID == nil, let same = await ReelLibrary.shared.existing(job: id, video: video, kind: kind, detail: detail) {
