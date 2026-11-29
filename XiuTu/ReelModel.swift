@@ -883,7 +883,7 @@ final class ReelModel {
         let frames = await filmFrames()
         if kind == .moodOpening {
             shotPlan = await MoodOpening.plan(director: director, camera: camera, seconds: seconds, aspect: aspect, extra: text,
-                                              language: moodLanguage, sheet: MoodOpening.sheet(frames), count: frames.count,
+                                              language: moodLanguage, speed: moodSpeed, sheet: MoodOpening.sheet(frames), count: frames.count,
                                               minShot: moodMinShot)
             filmRefs = []
             segments = []

@@ -53,7 +53,7 @@ enum HeyGen {
 
     /// 声音库按地区筛：普通话、台湾、香港、日语、英语……
     enum Area: String, CaseIterable, Identifiable {
-        case mandarin, taiwan, hongkong, japanese, english, korean
+        case mandarin, taiwan, hongkong, japanese, english, korean, all
         var id: String { rawValue }
         var title: String {
             switch self {
@@ -63,14 +63,17 @@ enum HeyGen {
             case .japanese: return "日语"
             case .english: return "英语"
             case .korean: return "韩语"
+            case .all: return "所有语言"
             }
         }
-        var language: String {
+        /// 按母语筛；"所有语言"不筛（别的语言的声音多数也能念，念不了 HeyGen 会说）。
+        var language: String? {
             switch self {
             case .mandarin, .taiwan, .hongkong: return "zh"
             case .japanese: return "ja"
             case .english: return "en"
             case .korean: return "ko"
+            case .all: return nil
             }
         }
         var locale: String? {
@@ -80,7 +83,7 @@ enum HeyGen {
             case .hongkong: return "zh-HK"
             case .japanese: return nil
             case .english: return nil
-            case .korean: return nil
+            case .korean, .all: return nil
             }
         }
     }
@@ -140,6 +143,8 @@ enum HeyGen {
             case 402: throw Failure(text: "HeyGen 账户余额或额度不够：\(msg)")
             case 409: throw Failure(text: "这个声音还没准备好，过一会儿再试。")
             case 429: throw Failure(text: "HeyGen 说请求太快了（每分钟最多 30 次），等一下再试。")
+            case 400 where msg.lowercased().contains("language") || msg.lowercased().contains("speak"):
+                throw Failure(text: "这个 HeyGen 声音念不了这种语言，换一个声音试试。")
             default: throw Failure(text: "HeyGen 出错（\(status)）：\(msg)")
             }
         }
@@ -150,7 +155,7 @@ enum HeyGen {
     static func voices(own: Bool, area: Area, female: Bool?, age: Age, token: String? = nil) async throws -> (voices: [HeyGenVoice], next: String?) {
         var q = [URLQueryItem(name: "type", value: own ? "private" : "public"), URLQueryItem(name: "limit", value: own ? "100" : "50")]
         if !own {
-            q.append(URLQueryItem(name: "language", value: area.language))
+            if let language = area.language { q.append(URLQueryItem(name: "language", value: language)) }
             if let locale = area.locale { q.append(URLQueryItem(name: "locale", value: locale)) }
             if let female { q.append(URLQueryItem(name: "gender", value: female ? "female" : "male")) }
             if let a = age.query { q.append(URLQueryItem(name: "age", value: a)) }

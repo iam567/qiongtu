@@ -243,21 +243,39 @@ enum MoodLanguage: String, CaseIterable, Identifiable {
                     ("我总以为，时间会替我记住。", "我总以为，时间会替我记住。"),
                     ("可是有些光，只在那一刻亮过。", "可是有些光，只在那一刻亮过。"),
                     ("如果还能回到那一天，", "如果还能回到那一天，"),
-                    ("我想，我会走得慢一点。", "我想，我会走得慢一点。")]
+                    ("我想，我会走得慢一点。", "我想，我会走得慢一点。"),
+                    ("看看天是怎么一点一点亮起来的，听听脚下的声音。", "看看天是怎么一点一点亮起来的，听听脚下的声音。"),
+                    ("那些当时觉得平常的小事，后来都变成了很想念的东西。", "那些当时觉得平常的小事，后来都变成了很想念的东西。"),
+                    ("我不知道自己在等什么，只是不想那么快离开。", "我不知道自己在等什么，只是不想那么快离开。"),
+                    ("也许有一天，我会再一次站在这里。", "也许有一天，我会再一次站在这里。"),
+                    ("到那时候，希望我还记得今天的风。", "到那时候，希望我还记得今天的风。"),
+                    ("还记得，这一刻的自己。", "还记得，这一刻的自己。")]
         case .ja:
             return [("ときどき、心の中に言葉にならないものがある。", "有时候，心里会装着说不出口的东西。"),
                     ("風が通り過ぎた場所には、何かが残っている気がした。", "风经过的地方，好像留下了什么。"),
                     ("時間がぜんぶ覚えていてくれると、思っていた。", "我以为时间会替我记住一切。"),
                     ("でも、あの光は、あの一瞬にしかなかった。", "可是那道光，只存在于那一瞬间。"),
                     ("もし、あの日に戻れるなら、", "如果能回到那一天，"),
-                    ("もう少し、ゆっくり歩きたい。", "我想走得再慢一点。")]
+                    ("もう少し、ゆっくり歩きたい。", "我想走得再慢一点。"),
+                    ("空が少しずつ明るくなるのを、ちゃんと見ていたい。", "想好好看着天空一点一点亮起来。"),
+                    ("あの頃は当たり前だったことが、今はなぜか、こんなに恋しい。", "那时候理所当然的事，现在不知为何这么想念。"),
+                    ("何を待っているのか分からないまま、ここを離れられずにいる。", "不知道自己在等什么，却一直没能离开这里。"),
+                    ("いつかまた、この場所に立つ日が来るのかな。", "总有一天，还会再站在这里吧。"),
+                    ("その時も、今日の風を覚えていたい。", "到那时，也想记得今天的风。"),
+                    ("この瞬間の、自分のことも。", "还有这一刻的自己。")]
         case .en:
             return [("Sometimes my heart holds things I can't put into words.", "有时候，心里装着说不出口的东西。"),
                     ("Wherever the wind passed, it seemed to leave something behind.", "风经过的地方，好像留下了什么。"),
                     ("I used to think time would remember it all for me.", "我以为时间会替我记住一切。"),
                     ("But some light only shines for a single moment.", "可是有些光，只亮过那一瞬间。"),
                     ("If I could go back to that day,", "如果能回到那一天，"),
-                    ("I think I would walk a little slower.", "我想我会走得慢一点。")]
+                    ("I think I would walk a little slower.", "我想我会走得慢一点。"),
+                    ("I would watch the sky brighten, a little at a time.", "我会看着天空一点一点亮起来。"),
+                    ("The things that felt ordinary back then are the ones I miss the most.", "当时觉得平常的事，后来最想念。"),
+                    ("I don't know what I'm waiting for, only that I'm not ready to leave.", "不知道在等什么，只是还不想离开。"),
+                    ("Maybe one day I'll stand here again.", "也许有一天，我会再站在这里。"),
+                    ("And I hope I still remember today's wind.", "希望那时还记得今天的风。"),
+                    ("And who I was, in this moment.", "还有这一刻的自己。")]
         }
     }
 }
@@ -315,11 +333,33 @@ enum MoodOpening {
 
     // MARK: 独白 + 分镜
 
-    static func lineCount(_ seconds: Int) -> Int { max(2, min(10, seconds / 5)) }
+    /// 独白几句：差不多每 3.5 秒一句，念满整条（用户嫌字少、空白多）。
+    static func lineCount(_ seconds: Int) -> Int { max(3, min(14, Int((Double(seconds) / 3.5).rounded()))) }
+
+    /// 1 倍速每秒大概念几个字（英语按词）。
+    static func rate(_ language: MoodLanguage) -> Double {
+        switch language {
+        case .zh: return 4.3
+        case .ja: return 6.0
+        case .en: return 2.6
+        }
+    }
+
+    /// 一句大概念多久（1 倍速）。
+    static func estimate(_ text: String, language: MoodLanguage) -> Double {
+        let n = language == .en ? Double(text.split(whereSeparator: { $0 == " " }).count) : Double(text.filter { !$0.isPunctuation && !$0.isWhitespace }.count)
+        return max(1, n / rate(language))
+    }
+
+    /// 念满整条一共写多少字（英语按词）：头尾各留一点，句间短停顿，其余都在念。
+    static func budget(_ seconds: Int, language: MoodLanguage, speed: Double) -> Int {
+        let talk = max(3, Double(seconds) - 3) * 0.8 * max(0.7, min(1.5, speed))
+        return Int((talk * rate(language) / 5).rounded()) * 5
+    }
 
     /// 让能看图的 AI 写独白和分镜；没有就用模板。
     static func plan(director: ShotDirector, camera: CinemaCamera, seconds: Int, aspect: ReelAspect, extra: String,
-                     language: MoodLanguage, sheet: Data?, count: Int, minShot: Int) async -> ShotPlan {
+                     language: MoodLanguage, speed: Double = 1, sheet: Data?, count: Int, minShot: Int) async -> ShotPlan {
         if aiAllowed, let sheet, count > 0,
            let endpoint = await MainActor.run(body: { AISettings.shared.isConfigured(.openai) ? AISettings.shared.endpoint(.openai) : nil }) {
             let shape = aspect == .portrait ? "vertical 9:16" : (aspect == .landscape ? "horizontal 16:9" : "square 1:1")
@@ -329,7 +369,7 @@ enum MoodOpening {
             The image shows \(count) numbered materials (1 to \(count)) from the user's own photos and videos. Every shot must be based on one of them ("source": its number); you may reuse a material with a different framing or camera move.
             Mostly atmospheric empty shots in your signature style: slow camera moves, light, sky, wind, water, small details. If a material has a person, keep that same person and film them in a poetic way (from behind, in silhouette, at a distance, a detail of hands or hair). Never add new people.
             Use \(DirectorFilm.shotRange(seconds)) shots, each \(minShot) to 8 seconds; the seconds must add up to \(seconds).
-            Inner monologue: \(lineCount(seconds)) short lines in \(language.english), spoken by one character — quiet, poetic and personal, about the feelings this place and moment bring (time, memory, longing, small things that are hard to name), like the first lines of a film. Not rhyming verse, no clichés, no names. Each line takes 2 to 5 seconds to say; leave silence between lines. The first line starts around 1.5 s; the last line must end at least 2 s before \(seconds) s.
+            Inner monologue in \(language.english), spoken by one character from the first seconds to the end — quiet, poetic and personal, about the feelings this place and moment bring (time, memory, longing, small things that are hard to name), like the opening narration of a film. It should feel full, not sparse: about \(budget(seconds, language: language, speed: speed)) \(language == .en ? "words" : "characters") in total, in about \(lineCount(seconds)) lines (each line one or two short sentences, 3 to 6 seconds to say), so the narration fills the whole film with only short natural pauses between lines. One continuous train of thought, each line leading into the next. Not rhyming verse, no clichés, no names.
             """
             if let cam = camera.english { ask += "\nShoot it on a \(cam)." }
             let more = extra.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -340,7 +380,7 @@ enum MoodOpening {
             {"idea_zh": "一句中文：这段开场想要的感觉", "shots": [{"source": 1, "seconds": 4, "zh": "中文一句：景别、运镜、画面", "en": "English prompt for a video model: shot size, camera move, what we see, light and mood"}], "lines": [{"start": 1.5, "text": "the line in \(language.english)", "zh": "这句的中文意思"}]}
             """
             if let text = try? await AIClient.look(endpoint, prompt: ask, jpeg: sheet),
-               let plan = parse(text, seconds: seconds, count: count, minShot: minShot) {
+               let plan = parse(text, seconds: seconds, count: count, minShot: minShot, language: language) {
                 return plan
             }
         }
@@ -355,7 +395,7 @@ enum MoodOpening {
         return true
     }
 
-    private static func parse(_ text: String, seconds: Int, count: Int, minShot: Int) -> ShotPlan? {
+    private static func parse(_ text: String, seconds: Int, count: Int, minShot: Int, language: MoodLanguage) -> ShotPlan? {
         guard let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"),
               let data = String(text[start...end]).data(using: .utf8),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -374,24 +414,19 @@ enum MoodOpening {
             return MoodLine(text: t, zh: (l["zh"] as? String) ?? t, start: number(l["start"]) ?? 0)
         }
         var plan = ShotPlan(title: "", logline: (json["idea_zh"] as? String) ?? "", shots: shots, fromAI: true, people: true)
-        plan.lines = spread(lines, seconds: seconds)
+        plan.lines = spread(lines, seconds: seconds, language: language)
         return plan
     }
 
-    /// 独白按顺序排开：开头留 1.5 秒，句子之间留白，最后 2 秒不念。
-    static func spread(_ lines: [MoodLine], seconds: Int) -> [MoodLine] {
-        guard !lines.isEmpty else { return [] }
-        let usable = max(4, Double(seconds) - 3.5)
-        let step = usable / Double(lines.count)
-        var out: [MoodLine] = []
-        for (i, l) in lines.enumerated() {
+    /// 独白一句接一句排（分镜里显示的大概时间；成片按真正念出来的长度排）。
+    static func spread(_ lines: [MoodLine], seconds: Int, language: MoodLanguage) -> [MoodLine] {
+        var cursor = 1.0
+        return lines.map { l in
             var line = l
-            let even = 1.5 + Double(i) * step
-            // AI 给的时间合理就用，不合理（倒退、太挤、太晚）就均匀排。
-            if line.start < (out.last.map { $0.start + 2 } ?? 1) || line.start > Double(seconds) - 2.5 { line.start = even }
-            out.append(line)
+            line.start = (cursor * 10).rounded() / 10
+            cursor += estimate(l.text, language: language) + 0.5
+            return line
         }
-        return out
     }
 
     /// 没有能看图的 AI：素材轮流用，模板独白。
@@ -413,14 +448,14 @@ enum MoodOpening {
         let bank = language.templateLines
         let lines = bank.prefix(lineCount(seconds)).map { MoodLine(text: $0.0, zh: $0.1, start: 0) }
         var plan = ShotPlan(title: "", logline: "按\(director.title)的拍法，配一段内心独白", shots: shots, fromAI: false, people: true)
-        plan.lines = spread(Array(lines), seconds: seconds)
+        plan.lines = spread(Array(lines), seconds: seconds, language: language)
         return plan
     }
 
     // MARK: 配音（OpenAI 语音）
 
     /// 念一句，返回 WAV。HeyGen 声音走 HeyGen；人设走 OpenAI（新型号认人设和语气说明，老型号不认就换老声音）。
-    static func speech(_ text: String, speaker: MoodSpeaker, tone: MoodTone, language: MoodLanguage) async throws -> Data {
+    static func speech(_ text: String, speaker: MoodSpeaker, tone: MoodTone, language: MoodLanguage, take: Bool = false) async throws -> Data {
         if case .heygen(let voice) = speaker { return try await HeyGen.speech(text, voice: voice, language: language) }
         guard case .persona(let voice) = speaker else { throw AIError(text: "没有选声音。") }
         guard aiAllowed, let endpoint = await MainActor.run(body: { AISettings.shared.isConfigured(.openai) ? AISettings.shared.endpoint(.openai) : nil }) else {
@@ -428,7 +463,7 @@ enum MoodOpening {
         }
         let attempts: [[String: Any]] = [
             ["model": "gpt-4o-mini-tts", "voice": voice.base, "input": text, "response_format": "wav",
-             "instructions": "Speak in \(language.english). Character: \(voice.persona) Delivery: \(tone.english) Natural, unhurried pace with gentle pauses, like the voice-over at the opening of a film."],
+             "instructions": instructions(voice, tone: tone, language: language, take: take)],
             ["model": "tts-1-hd", "voice": voice.fallback, "input": text, "response_format": "wav"],
         ]
         var last: Error = AIError(text: "配音没做出来。")
@@ -450,14 +485,32 @@ enum MoodOpening {
         throw last
     }
 
+    /// 给配音模型的说明：固定男女声、同一个音色，语速自然不拖。
+    static func instructions(_ voice: MoodVoice, tone: MoodTone, language: MoodLanguage, take: Bool) -> String {
+        var text = "Speak in \(language.english).\n"
+        text += "Voice: \(voice.female ? "a female voice" : "a male voice"). \(voice.persona) Keep exactly the same voice, age, pitch and timbre from the first word to the last.\n"
+        text += "Delivery: \(tone.english)\n"
+        text += "Pace: natural and flowing like a film's opening narration, not slow, no dragging."
+        if take { text += "\nEach line is its own paragraph: pause about one second between paragraphs, and only briefly inside a line." }
+        return text
+    }
+
     /// 试听：念一句样例，存在缓存里，同样的声音、语气、语言不再花钱。
     static func preview(speaker: MoodSpeaker, tone: MoodTone, language: MoodLanguage) async throws -> URL {
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("MoodVoice", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let file = dir.appendingPathComponent("\(speaker.cacheKey)-\(tone.rawValue)-\(language.rawValue)\(HFSettings.mockFlag || HeyGen.mock ? "-mock" : "").wav")
+        let file = dir.appendingPathComponent("v2-\(speaker.cacheKey)-\(tone.rawValue)-\(language.rawValue)\(HFSettings.mockFlag || HeyGen.mock ? "-mock" : "").wav")
         if FileManager.default.fileExists(atPath: file.path) { return file }
-        let data = try await speech(language.sample, speaker: speaker, tone: tone, language: language)
-        try data.write(to: file)
+        // 试听和成片一样：音高不像这个人设就再念一次。
+        var best: (Data, Double)?
+        for _ in 0..<2 {
+            var data = try await speech(language.sample, speaker: speaker, tone: tone, language: language)
+            if let pcm = PCM(data) { data = pcm.trimmed().wav() }
+            let pitch = PCM(data)?.pitch() ?? 0
+            if let b = best, !closer(pitch, than: b.1, speaker: speaker) {} else { best = (data, pitch) }
+            if fits(pitch, speaker: speaker) { break }
+        }
+        try best!.0.write(to: file)
         return file
     }
 
@@ -469,27 +522,33 @@ enum MoodOpening {
         let asset = AVURLAsset(url: video)
         let duration = try await asset.load(.duration)
         let total = duration.seconds
-        // 1. 每句配音（同一句、同一个声音存过就不再花钱）。
+        // 1. 配音：整段独白一口气念完（同一个声音、语气连贯），再按停顿切成每句；存过就不再花钱。
+        let files = try await voiceFiles(lines: lines, speaker: speaker, tone: tone, language: language, folder: folder)
         var clips: [(MoodLine, URL, Double)] = []
-        for line in lines {
-            let key = "\(speaker.cacheKey)-\(tone.rawValue)-\(language.rawValue)-\(line.text)"
-            let file = folder.appendingPathComponent("voice-\(stableName(key)).wav")
-            if !FileManager.default.fileExists(atPath: file.path) {
-                let data = try await speech(line.text, speaker: speaker, tone: tone, language: language)
-                try data.write(to: file)
-            }
+        for (line, file) in zip(lines, files) {
             let length = (try? await AVURLAsset(url: file).load(.duration).seconds) ?? 0
-            // 语速：念出来的长度跟着变（声音不变调）。
-            clips.append((line, file, length / max(speed, 0.5)))
+            if length > 0 { clips.append((line, file, length)) }
         }
-        // 2. 排时间：不和上一句重叠，念不完的不放。
+        // 2. 排时间：一句接一句，句间短停顿（0.35–0.9 秒）念满整条；稍微超出就略微加快，还放不下的最后几句不放。
+        let head = 1.0, tail = 1.6
+        let window = max(2, total - head - tail)
+        let rawTotal = clips.reduce(0) { $0 + $1.2 }
+        var factor = max(speed, 0.5)
+        let minGap = 0.35, maxGap = 0.9
+        let gaps = Double(max(0, clips.count - 1))
+        if rawTotal / factor + gaps * minGap > window {
+            factor *= min(1.12, (rawTotal / factor + gaps * minGap) / window)
+        }
+        let spoken = rawTotal / factor
+        let gap = gaps > 0 ? min(maxGap, max(minGap, (window - spoken) / gaps)) : 0
+        let spare = max(0, window - spoken - gap * gaps)
         var placed: [(MoodLine, URL, Double, Double)] = []
-        var cursor = 0.0
-        for (line, file, length) in clips where length > 0 {
-            let at = max(line.start, cursor)
-            guard at + length <= total - 0.4 else { continue }
-            placed.append((line, file, at, length))
-            cursor = at + length + 0.6
+        var cursor = head + min(1.0, spare * 0.4)
+        for (line, file, raw) in clips {
+            let length = raw / factor
+            guard cursor + length <= total - 0.4 else { break }
+            placed.append((line, file, cursor, length))
+            cursor += length + gap
         }
         // 3. 声音轨。
         let composition = AVMutableComposition()
@@ -506,7 +565,7 @@ enum MoodOpening {
                 let original = try await voiceAsset.load(.duration)
                 let start = CMTime(seconds: at, preferredTimescale: 600)
                 try audioTrack.insertTimeRange(CMTimeRange(start: .zero, duration: original), of: track, at: start)
-                if abs(speed - 1) > 0.01 {
+                if abs(original.seconds - length) > 0.01 {
                     audioTrack.scaleTimeRange(CMTimeRange(start: start, duration: original), toDuration: CMTime(seconds: length, preferredTimescale: 48000))
                 }
             }
@@ -541,6 +600,70 @@ enum MoodOpening {
             if let error = export.error { throw error }
         }
         return dest
+    }
+
+    /// 每句一个配音文件。先整段一次念完再切；切不准（停顿不够明显）就退回一句一句念。
+    private static func voiceFiles(lines: [MoodLine], speaker: MoodSpeaker, tone: MoodTone, language: MoodLanguage, folder: URL) async throws -> [URL] {
+        let key = "\(speaker.cacheKey)-\(tone.rawValue)-\(language.rawValue)-" + lines.map(\.text).joined(separator: "|")
+        let files = lines.indices.map { folder.appendingPathComponent("voice-\(stableName(key + "#\($0)")).wav") }
+        if files.allSatisfy({ FileManager.default.fileExists(atPath: $0.path) }) { return files }
+        if lines.count > 1, let parts = try await wholeTake(lines, speaker: speaker, tone: tone, language: language) {
+            for (data, file) in zip(parts, files) { try data.write(to: file) }
+            return files
+        }
+        // 一句一句念（只有一句、或者整段切不开）。
+        for (line, file) in zip(lines, files) where !FileManager.default.fileExists(atPath: file.path) {
+            var best: (Data, Double)?
+            for _ in 0..<2 {
+                var data = try await speech(line.text, speaker: speaker, tone: tone, language: language)
+                // 去掉念之前、念完之后自带的空白，不然句子之间空得很长。
+                if let pcm = PCM(data) { data = pcm.trimmed().wav() }
+                let pitch = PCM(data)?.pitch() ?? 0
+                if let b = best, !closer(pitch, than: b.1, speaker: speaker) {} else { best = (data, pitch) }
+                if fits(pitch, speaker: speaker) { break }
+            }
+            if let best { try best.0.write(to: file) }
+        }
+        return files
+    }
+
+    /// 整段念一次，按最长的几个停顿切成每句。人设声音音高不对（比如女声念得像男声）就重念，最多 3 次挑最像的。
+    private static func wholeTake(_ lines: [MoodLine], speaker: MoodSpeaker, tone: MoodTone, language: MoodLanguage) async throws -> [Data]? {
+        let pause = language == .en ? "..." : "……"
+        let text = lines.map { l -> String in
+            let t = l.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.hasSuffix("…") || t.hasSuffix("...") ? t : t + pause
+        }.joined(separator: "\n\n")
+        var best: ([Data], Double)?
+        for _ in 0..<3 {
+            let data = try await speech(text, speaker: speaker, tone: tone, language: language, take: true)
+            guard let pcm = PCM(data), let parts = pcm.split(into: lines.map { estimate($0.text, language: language) }) else { return best?.0 }
+            let pitch = pcm.pitch()
+            if let b = best, !closer(pitch, than: b.1, speaker: speaker) {} else { best = (parts.map { $0.wav() }, pitch) }
+            if fits(pitch, speaker: speaker) { break }
+        }
+        return best?.0
+    }
+
+    /// 人设声音该有的音高（Hz，整段的中位数）：小孩、少女要高，男声不能太高。HeyGen 的声音不查。
+    private static func pitchRange(_ speaker: MoodSpeaker) -> ClosedRange<Double>? {
+        guard case .persona(let v) = speaker else { return nil }
+        switch v {
+        case .littleGirl, .genki, .animeGirl, .cheerful: return 185...450
+        case .littleBoy, .youth: return 130...300
+        default: return v.female ? 165...420 : 70...175
+        }
+    }
+
+    private static func fits(_ pitch: Double, speaker: MoodSpeaker) -> Bool {
+        guard let r = pitchRange(speaker) else { return true }
+        return pitch == 0 || r.contains(pitch)
+    }
+
+    private static func closer(_ pitch: Double, than other: Double, speaker: MoodSpeaker) -> Bool {
+        guard let r = pitchRange(speaker) else { return false }
+        func miss(_ p: Double) -> Double { p == 0 ? 1000 : (p < r.lowerBound ? r.lowerBound - p : (p > r.upperBound ? p - r.upperBound : 0)) }
+        return miss(pitch) < miss(other)
     }
 
     private static func stableName(_ key: String) -> String {
