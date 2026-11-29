@@ -47,6 +47,15 @@ final class ReelCenter {
         fresh.seconds = m.seconds
         fresh.director = m.director
         fresh.camera = m.camera
+        // 配音、背景音乐的选择也沿用（不然下一条又回到默认，调的语速看起来像没用上）。
+        fresh.moodVoice = m.moodVoice
+        fresh.moodHeyGen = m.moodHeyGen
+        fresh.moodTone = m.moodTone
+        fresh.moodLanguage = m.moodLanguage
+        fresh.moodSpeed = m.moodSpeed
+        fresh.moodSubtitles = m.moodSubtitles
+        fresh.musicOn = m.musicOn
+        fresh.musicStyle = m.musicStyle
         editing[m.kind] = fresh
         return fresh
     }
@@ -91,6 +100,20 @@ final class ReelCenter {
             }
         }
         jobs.sort { ($0.submittedAt ?? .distantPast) > ($1.submittedAt ?? .distantPast) }
+        #if DEBUG
+        // 调试：已做好的意境开场按新语速重新配音。
+        if let v = ProcessInfo.processInfo.environment["XIUTU_REVOICE_SPEED"].flatMap(Double.init) {
+            for kind in [ReelKind.moodOpening] {
+                for draft in ReelModel.drafts(kind) where draft.finished {
+                    let m = ReelModel(kind: kind, id: draft.id)
+                    m.restoreDraft()
+                    jobs.append(m)
+                    m.moodSpeed = v
+                    m.revoice()
+                }
+            }
+        }
+        #endif
     }
 
     /// 回到前台：断网没取回来的接着取。

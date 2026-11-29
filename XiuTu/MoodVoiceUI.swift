@@ -92,6 +92,20 @@ struct MoodVoicePanel: View {
             if let error = preview.error {
                 Text(error).font(.system(size: 12)).foregroundStyle(Color(red: 1, green: 0.45, blue: 0.4)).fixedSize(horizontal: false, vertical: true)
             }
+            // 成片已经出来、又改了语速 / 声音：按新设置重新出（不重新生成画面）。
+            if model.voiceChanged, !model.stitching {
+                Button {
+                    preview.stop()
+                    model.revoice()
+                } label: {
+                    Label("按新设置重新配音", systemImage: "waveform.badge.plus")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.black)
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .background(Theme.accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
         }
         .disabled(model.running)
         .onAppear {

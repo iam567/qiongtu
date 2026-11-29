@@ -274,6 +274,14 @@ final class ReelModel {
     var bareOutput: String?
     /// 正在配乐（进度文字用）。
     var scoring = false
+    /// 意境开场：拼好、还没配音的那版（改语速 / 声音后重新配音用），和当前成片用的配音设置。
+    var joinedOutput: String?
+    var voicedWith: String?
+    var voiceSignature: String { "\(moodSpeaker.cacheKey)|\(moodTone.rawValue)|\(moodLanguage.rawValue)|\(moodSpeed)|\(moodSubtitles)" }
+    /// 成片出来以后改了配音设置（语速、声音、语气、语言、字幕）。
+    var voiceChanged: Bool {
+        kind == .moodOpening && output != nil && joinedOutput != nil && voicedWith != nil && voicedWith != voiceSignature
+    }
 
     /// 大师重拍：哪位导演、什么电影机。
     var director: ShotDirector = .wongKarWai
@@ -372,6 +380,7 @@ final class ReelModel {
         var model: String?
         var mood: [String]?
         var music: [String]?
+        var voice: [String]?
     }
 
     /// 草稿文件夹里的一条任务的概况（启动时用来找后台任务和没做完的草稿）。
@@ -485,7 +494,8 @@ final class ReelModel {
                       mood: [moodVoice.rawValue, moodTone.rawValue, moodLanguage.rawValue, moodSubtitles ? "1" : "0",
                              moodHeyGen.flatMap { try? JSONEncoder().encode($0) }.flatMap { String(data: $0, encoding: .utf8) } ?? "",
                              String(moodSpeed)],
-                      music: [musicOn ? "1" : "0", musicStyle.rawValue, musicBrief ?? "", musicFile ?? "", bareOutput ?? ""])
+                      music: [musicOn ? "1" : "0", musicStyle.rawValue, musicBrief ?? "", musicFile ?? "", bareOutput ?? ""],
+                      voice: [joinedOutput ?? "", voicedWith ?? ""])
         guard let data = try? JSONEncoder().encode(d) else { return }
         try? data.write(to: folder.appendingPathComponent("draft.json"), options: .atomic)
     }
@@ -513,6 +523,10 @@ final class ReelModel {
         pinnedModel = d.model
         shotPlan = d.plan
         filmMode = d.filmMode ?? true
+        if let voice = d.voice, voice.count == 2 {
+            joinedOutput = voice[0].isEmpty ? nil : voice[0]
+            voicedWith = voice[1].isEmpty ? nil : voice[1]
+        }
         if let music = d.music, music.count == 5 {
             musicOn = music[0] == "1"
             musicStyle = MusicStyle(rawValue: music[1]) ?? .auto
@@ -1335,6 +1349,33 @@ final class ReelModel {
         }
     }
 
+    /// 意境开场：按现在的语速、声音、语气、字幕重新配音（念过的句子有缓存，只改语速不花钱），再配上原来的音乐。
+    func revoice() {
+        guard kind == .moodOpening, !running, !stitching, let lines = shotPlan?.lines, !lines.isEmpty,
+              let joined = joinedOutput.map({ folder.appendingPathComponent($0) }), FileManager.default.fileExists(atPath: joined.path) else { return }
+        note = nil
+        started = Date()
+        Task {
+            stitching = true
+            let signature = voiceSignature
+            var final = joined
+            do {
+                final = try await MoodOpening.finish(video: joined, lines: lines, speaker: moodSpeaker, tone: moodTone, language: moodLanguage, speed: moodSpeed,
+                                                     subtitles: moodSubtitles, size: aspect.size, folder: folder)
+                voicedWith = signature
+            } catch {
+                note = "重新配音没做出来：\(error.localizedDescription)"
+                stitching = false
+                return
+            }
+            stitching = false
+            final = await scored(final)
+            output = final
+            selectedSegment = nil
+            await archive(final)
+        }
+    }
+
     /// 重新配乐：换一首（会再花 Suno 的积分），用没配乐的那版重新混。
     func rescore() {
         guard !running, !stitching, let bare = bareOutput.map({ folder.appendingPathComponent($0) }),
@@ -1732,9 +1773,12 @@ final class ReelModel {
             var final = dest
             // 意境开场：配上独白和字幕；配音没做出来就先给没有配音的版本，并说原因。
             if kind == .moodOpening, let lines = shotPlan?.lines, !lines.isEmpty {
+                joinedOutput = dest.lastPathComponent
                 do {
+                    let signature = voiceSignature
                     final = try await MoodOpening.finish(video: dest, lines: lines, speaker: moodSpeaker, tone: moodTone, language: moodLanguage, speed: moodSpeed,
                                                          subtitles: moodSubtitles, size: size, folder: folder)
+                    voicedWith = signature
                 } catch {
                     note = (note.map { $0 + "\n" } ?? "") + "独白配音没做出来，先给你没有配音的版本。原因：\(error.localizedDescription)"
                 }
