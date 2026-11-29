@@ -235,7 +235,7 @@ final class ReelModel {
     /// 参考生成、文字生成：想要什么样的视频。
     var text = ""
     /// 这次生成收进作品库的那一条（剪辑后重新拼就换掉它，不另存一条）。
-    var libraryID: UUID?
+    var libraryID: UUID? { didSet { if submitted { saveDraft() } } }
     /// 名师镜头的原视频有多长（秒）。
     var videoLength: Double?
 
@@ -253,12 +253,13 @@ final class ReelModel {
     var motion: ReelMotion = .auto
     var seconds = 5
     var aspect: ReelAspect = .portrait
-    var segments: [Segment] = []
+    /// 交给后台的没有页面盯着存草稿：进度、结果一变就自己存（不然下次打开又当没取回来，重复取、重复收进作品库）。
+    var segments: [Segment] = [] { didSet { if submitted { saveDraft() } } }
     var selectedSegment: UUID?
     var running = false
     var stitching = false
     var started = Date()
-    var output: URL?
+    var output: URL? { didSet { if submitted { saveDraft() } } }
     var error: String?
     var estimate: Double?
     /// 换成别的时长 / 清晰度时整条约多少钱（按钮上显示）。
@@ -332,6 +333,7 @@ final class ReelModel {
         var plan: ShotPlan?
         var filmMode: Bool?
         var dream: [String]?
+        var model: String?
     }
 
     /// 草稿文件夹里的一条任务的概况（启动时用来找后台任务和没做完的草稿）。
@@ -433,7 +435,8 @@ final class ReelModel {
                       output: output?.lastPathComponent, spent: spent, saved: Date(),
                       director: director.rawValue, camera: camera.rawValue, libraryID: libraryID,
                       submitted: submitted, submittedAt: submittedAt, plan: shotPlan, filmMode: filmMode,
-                      dream: [dreamStyle.rawValue, dreamAnime.rawValue, dreamLight ? "1" : "0", dreamScenery ? "1" : "0", dreamEffects ? "1" : "0"])
+                      dream: [dreamStyle.rawValue, dreamAnime.rawValue, dreamLight ? "1" : "0", dreamScenery ? "1" : "0", dreamEffects ? "1" : "0"],
+                      model: pinnedModel)
         guard let data = try? JSONEncoder().encode(d) else { return }
         try? data.write(to: folder.appendingPathComponent("draft.json"), options: .atomic)
     }
@@ -458,6 +461,7 @@ final class ReelModel {
         director = d.director.flatMap(ShotDirector.init(rawValue:)) ?? .wongKarWai
         camera = d.camera.flatMap(CinemaCamera.init(rawValue:)) ?? .auto
         libraryID = d.libraryID
+        pinnedModel = d.model
         shotPlan = d.plan
         filmMode = d.filmMode ?? true
         if let dream = d.dream, dream.count == 5 {
@@ -574,7 +578,15 @@ final class ReelModel {
     /// 一次只出一条（不分段）。
     var isSingle: Bool { isFilm ? false : (kind == .masterShot ? !videos.isEmpty : kind.single) }
 
+    /// 交给后台时用的模型（"能力|接口"）：之后改设置不影响这一条。
+    var pinnedModel: String?
+
     var hfModel: HFModel {
+        if let pinned = pinnedModel?.split(separator: "|", maxSplits: 1), pinned.count == 2,
+           let cap = HFCapability(rawValue: String(pinned[0])) {
+            let id = String(pinned[1])
+            return cap.models.first { $0.id == id } ?? .custom(id, cap)
+        }
         let m = hf.model(capability)
         // 梦幻视频要保住原来的构图运镜：只用视频编辑类，外加用户点名要的 MiniMax H3 参考（构图会变）。
         if kind == .dreamVideo, !DreamVideo.allows(m), let edit = HFCapability.videoEdit.models.first(where: { $0.sourceField != nil }) { return edit }
@@ -1130,8 +1142,15 @@ final class ReelModel {
         case .masterShot: detail = director.title + (isFilm ? " · \(shotPlan?.shots.count ?? 1) 个镜头" : " · 只调影调")
         default: detail = hfModel.title + (isSingle ? "" : " · \(keptCount) 段")
         }
+        // 作品库里已经有一模一样的（以前取回来过）：不再收一份。
+        if libraryID == nil, let same = await ReelLibrary.shared.existing(job: id, video: video, kind: kind, detail: detail) {
+            libraryID = same
+            saveDraftNow()
+            return
+        }
         let first = libraryID == nil
-        libraryID = await ReelLibrary.shared.add(video: video, kind: kind, detail: detail, replacing: libraryID)
+        libraryID = await ReelLibrary.shared.add(video: video, kind: kind, detail: detail, replacing: libraryID, job: id)
+        saveDraftNow()
         // 剪辑后重新拼的不再通知。
         if first { ReelCenter.notify("\(kind.title)做好了", detail + "，在后台任务里看") }
     }

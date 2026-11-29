@@ -33,6 +33,8 @@ final class ReelCenter {
 
     /// 点了生成：这条交给后台，页面换成新的一条（选好的导演、画幅、时长等沿用）。
     func submit(_ m: ReelModel) -> ReelModel {
+        let used = m.hfModel
+        m.pinnedModel = used.capability.rawValue + "|" + used.id
         m.submitted = true
         m.submittedAt = Date()
         m.saveDraftNow()
@@ -112,6 +114,8 @@ struct ReelWork: Codable, Identifiable, Equatable {
     var file: String
     var thumb: String?
     var seconds: Double
+    /// 是哪个任务做的（同一个任务只收一条）。
+    var job: UUID?
 
     var title: String { ReelKind(rawValue: kind)?.title ?? "AI Reels" }
 }
@@ -137,6 +141,61 @@ final class ReelLibrary {
            let list = try? JSONDecoder().decode([ReelWork].self, from: data) {
             items = list.filter { FileManager.default.fileExists(atPath: folder.appendingPathComponent($0.file).path) }
         }
+        removeDuplicates()
+    }
+
+    /// 以前每次打开 App 会把同一条重复收进来：内容一模一样的只留最早那条。
+    private func removeDuplicates() {
+        var keep: [ReelWork] = [], dropped: [ReelWork] = []
+        for item in items.sorted(by: { $0.date < $1.date }) {
+            if keep.contains(where: { looksSame($0, item) }) { dropped.append(item) } else { keep.append(item) }
+        }
+        guard !dropped.isEmpty else { return }
+        for item in dropped {
+            try? FileManager.default.removeItem(at: url(item))
+            if let t = item.thumb { try? FileManager.default.removeItem(at: folder.appendingPathComponent(t)) }
+        }
+        let ids = Set(dropped.map(\.id))
+        items.removeAll { ids.contains($0.id) }
+        save()
+    }
+
+    /// 同一种做法、同样长，视频或封面一模一样（重新拼接过的视频字节会不同，封面相同）。
+    private func looksSame(_ a: ReelWork, _ b: ReelWork) -> Bool {
+        guard a.kind == b.kind, abs(a.seconds - b.seconds) < 0.1 else { return false }
+        if Self.sameFile(url(a), url(b)) { return true }
+        guard let ta = a.thumb, let tb = b.thumb else { return false }
+        return Self.sameFile(folder.appendingPathComponent(ta), folder.appendingPathComponent(tb))
+    }
+
+    /// 这个任务做的、或者和这条视频一模一样的作品已经收过了：返回那条的 id。
+    func existing(job: UUID, video: URL, kind: ReelKind, detail: String) async -> UUID? {
+        if let hit = items.first(where: { $0.job == job }) { return hit.id }
+        let (seconds, thumb) = await Self.preview(video)
+        return items.first { item in
+            guard item.kind == kind.rawValue, abs(item.seconds - seconds) < 0.1 else { return false }
+            if Self.sameFile(url(item), video) { return true }
+            guard let thumb, let t = item.thumb, let data = try? Data(contentsOf: folder.appendingPathComponent(t)) else { return false }
+            return data == thumb
+        }?.id
+    }
+
+    /// 视频长度和封面（JPEG）。
+    private static func preview(_ video: URL) async -> (Double, Data?) {
+        let asset = AVURLAsset(url: video)
+        let seconds = (try? await asset.load(.duration).seconds) ?? 0
+        let gen = AVAssetImageGenerator(asset: asset)
+        gen.appliesPreferredTrackTransform = true
+        gen.maximumSize = CGSize(width: 480, height: 480)
+        guard let cg = try? await gen.image(at: CMTime(seconds: min(0.5, seconds / 2), preferredTimescale: 600)).image else { return (seconds, nil) }
+        return (seconds, UIImage(cgImage: cg).jpegData(compressionQuality: 0.8))
+    }
+
+    private static func sameFile(_ a: URL, _ b: URL) -> Bool {
+        let fm = FileManager.default
+        guard let sa = (try? fm.attributesOfItem(atPath: a.path))?[.size] as? Int,
+              let sb = (try? fm.attributesOfItem(atPath: b.path))?[.size] as? Int, sa == sb else { return false }
+        return fm.contentsEqual(atPath: a.path, andPath: b.path)
     }
 
     func url(_ item: ReelWork) -> URL { folder.appendingPathComponent(item.file) }
@@ -148,22 +207,15 @@ final class ReelLibrary {
 
     /// 收进一条（replacing = 同一个任务剪辑后重新拼的，换掉原来那条）。返回作品的 id。
     @discardableResult
-    func add(video: URL, kind: ReelKind, detail: String, replacing: UUID? = nil) async -> UUID? {
+    func add(video: URL, kind: ReelKind, detail: String, replacing: UUID? = nil, job: UUID? = nil) async -> UUID? {
         let id = replacing.flatMap { r in items.contains { $0.id == r } ? r : nil } ?? UUID()
         let file = id.uuidString + ".mp4", thumb = id.uuidString + ".jpg"
         let dest = folder.appendingPathComponent(file)
         try? FileManager.default.removeItem(at: dest)
         guard (try? FileManager.default.copyItem(at: video, to: dest)) != nil else { return nil }
-        let asset = AVURLAsset(url: dest)
-        let seconds = (try? await asset.load(.duration).seconds) ?? 0
-        let gen = AVAssetImageGenerator(asset: asset)
-        gen.appliesPreferredTrackTransform = true
-        gen.maximumSize = CGSize(width: 480, height: 480)
-        if let cg = try? await gen.image(at: CMTime(seconds: min(0.5, seconds / 2), preferredTimescale: 600)).image,
-           let jpeg = UIImage(cgImage: cg).jpegData(compressionQuality: 0.8) {
-            try? jpeg.write(to: folder.appendingPathComponent(thumb))
-        }
-        let work = ReelWork(id: id, kind: kind.rawValue, detail: detail, date: Date(), file: file, thumb: thumb, seconds: seconds)
+        let (seconds, jpeg) = await Self.preview(dest)
+        try? jpeg?.write(to: folder.appendingPathComponent(thumb))
+        let work = ReelWork(id: id, kind: kind.rawValue, detail: detail, date: Date(), file: file, thumb: thumb, seconds: seconds, job: job)
         items.removeAll { $0.id == id }
         items.insert(work, at: 0)
         save()
