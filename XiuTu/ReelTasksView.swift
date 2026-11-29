@@ -308,6 +308,7 @@ struct ReelWorkPlayer: View {
     @State private var pickingFolder = false
     @State private var note: String?
     @State private var confirmDelete = false
+    private var srt: URL? { ReelLibrary.shared.subtitles(item) }
 
     var body: some View {
         VStack(spacing: 14) {
@@ -324,16 +325,29 @@ struct ReelWorkPlayer: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             if let note { Text(note).font(.system(size: 13)).foregroundStyle(Theme.accent) }
-            Button {
-                if Platform.isMac { pickingFolder = true } else { Task { await save() } }
-            } label: {
-                Text(Platform.isMac ? "导出视频" : "保存到相册")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(.black)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(Theme.accent, in: Theme.buttonShape)
+            HStack(spacing: 10) {
+                Button {
+                    if Platform.isMac { pickingFolder = true } else { Task { await save() } }
+                } label: {
+                    Text(Platform.isMac ? (srt == nil ? "导出视频" : "导出视频和字幕") : "保存到相册")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(.black)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(Theme.accent, in: Theme.buttonShape)
+                }
+                .buttonStyle(.plain)
+                // 手机上字幕文件单独分享（存到文件、发到电脑、给剪映）。
+                if let srt, !Platform.isMac {
+                    ShareLink(item: srt) {
+                        Label("字幕文件", systemImage: "captions.bubble")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(Theme.chip, in: Theme.buttonShape)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
-            .buttonStyle(.plain)
         }
         .foregroundStyle(.white)
         .padding(16)
@@ -356,6 +370,12 @@ struct ReelWorkPlayer: View {
             let dest = folder.appendingPathComponent("\(item.title) \(f.string(from: item.date)).mp4")
             try? FileManager.default.removeItem(at: dest)
             note = (try? FileManager.default.copyItem(at: ReelLibrary.shared.url(item), to: dest)) != nil ? "已导出" : "导出失败"
+            // 字幕文件同名放在旁边（剪映导入视频时能一起认）。
+            if let srt {
+                let sub = dest.deletingPathExtension().appendingPathExtension("srt")
+                try? FileManager.default.removeItem(at: sub)
+                try? FileManager.default.copyItem(at: srt, to: sub)
+            }
         }
     }
 

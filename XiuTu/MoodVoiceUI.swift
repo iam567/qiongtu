@@ -78,16 +78,11 @@ struct MoodVoicePanel: View {
                     .background(Theme.chip, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                Button { model.moodSubtitles.toggle() } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: model.moodSubtitles ? "checkmark.square.fill" : "square").font(.system(size: 14))
-                            .foregroundStyle(model.moodSubtitles ? Theme.accent : Theme.dim)
-                        Text("字幕").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
-                    }
-                    .frame(width: 84, height: 36)
-                    .background(Theme.chip, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
-                .buttonStyle(.plain)
+            }
+            HStack(spacing: 10) {
+                Text("字幕").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.dim)
+                ReelSegmented(options: MoodSubtitle.allCases.filter { $0 != .vertical || model.moodLanguage != .en }.map { .init(value: $0, title: $0.title) },
+                              selection: model.moodLanguage == .en && model.moodSubtitle == .vertical ? .horizontal : model.moodSubtitle) { model.moodSubtitle = $0 }
             }
             if let error = preview.error {
                 Text(error).font(.system(size: 12)).foregroundStyle(Color(red: 1, green: 0.45, blue: 0.4)).fixedSize(horizontal: false, vertical: true)

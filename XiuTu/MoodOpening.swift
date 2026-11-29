@@ -13,6 +13,19 @@ struct MoodLine: Codable, Equatable, Identifiable {
     var start: Double
 }
 
+/// 字幕：横排（下方）、竖排（右边）、不加（只另存字幕文件）。
+enum MoodSubtitle: String, CaseIterable, Identifiable {
+    case horizontal = "1", vertical = "v", none = "0"
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .horizontal: return "横排"
+        case .vertical: return "竖排"
+        case .none: return "不加"
+        }
+    }
+}
+
 /// 配音的音色：按年龄、性格、口音分的人设（OpenAI 语音 + 说明怎么念）。
 /// OpenAI 的底层声音只有十几种，人设靠"念的说明"变出来；要真正不同的人声（台湾本地人、小孩），用 HeyGen 声音库。
 enum MoodVoice: String, CaseIterable, Identifiable {
@@ -518,7 +531,7 @@ enum MoodOpening {
 
     /// 拼好的整条加上独白配音和字幕，另存一个文件。
     static func finish(video: URL, lines: [MoodLine], speaker: MoodSpeaker, tone: MoodTone, language: MoodLanguage, speed: Double = 1,
-                       subtitles: Bool, size: CGSize, folder: URL) async throws -> URL {
+                       subtitles: MoodSubtitle, size: CGSize, folder: URL) async throws -> URL {
         let asset = AVURLAsset(url: video)
         let duration = try await asset.load(.duration)
         let total = duration.seconds
@@ -578,9 +591,15 @@ enum MoodOpening {
         parent.frame = CGRect(origin: .zero, size: size)
         videoLayer.frame = parent.frame
         parent.addSublayer(videoLayer)
-        if subtitles {
-            for (line, _, at, length) in placed { parent.addSublayer(subtitle(line.text, language: language, size: size, at: at, length: length)) }
+        let times = subtitleTimes(placed.map { ($0.2, $0.3) }, total: total)
+        if subtitles != .none {
+            for ((line, _, _, _), t) in zip(placed, times) {
+                parent.addSublayer(subtitle(line.text, language: language, style: subtitles, size: size, from: t.0, to: t.1))
+            }
         }
+        // 字幕文件另存一份（不管画面里有没有字幕），可以拿去剪映自己配字幕。
+        let srtText = srt(zip(placed, times).map { ($0.0.0.text, $0.0.2, $0.0.2 + $0.0.3) })
+        try? srtText.write(to: folder.appendingPathComponent("subtitles.srt"), atomically: true, encoding: .utf8)
         parent.addSublayer(blackFade(size: size, total: total))
         render.animationTool = AVVideoCompositionCoreAnimationTool(postProcessingAsVideoLayer: videoLayer, in: parent)
         guard let export = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality) else {
@@ -672,8 +691,29 @@ enum MoodOpening {
         return String(h, radix: 16)
     }
 
-    /// 一句字幕：细的衬线字，下方居中，淡入淡出。
-    private static func subtitle(_ text: String, language: MoodLanguage, size: CGSize, at: Double, length: Double) -> CALayer {
+    /// 每句字幕的显示时间：前一句完全淡出之后下一句才淡入，两句不会叠在一起。
+    static func subtitleTimes(_ placed: [(Double, Double)], total: Double) -> [(Double, Double)] {
+        placed.enumerated().map { i, p in
+            let start = max(0.05, p.0 - 0.1)
+            var end = p.0 + p.1 + 0.5
+            if i + 1 < placed.count { end = min(end, max(0.05, placed[i + 1].0 - 0.1) - 0.05) }
+            end = min(end, total - 0.1)
+            return (start, max(start + 0.6, end))
+        }
+    }
+
+    /// 字幕文件（SRT，剪映、Premiere 都能导入）。
+    static func srt(_ lines: [(String, Double, Double)]) -> String {
+        func stamp(_ t: Double) -> String {
+            let ms = Int((max(0, t) * 1000).rounded())
+            return String(format: "%02d:%02d:%02d,%03d", ms / 3_600_000, ms / 60000 % 60, ms / 1000 % 60, ms % 1000)
+        }
+        return lines.enumerated().map { i, l in "\(i + 1)\n\(stamp(l.1)) --> \(stamp(l.2))\n\(l.0)\n" }.joined(separator: "\n")
+    }
+
+    /// 一句字幕：细的衬线字，淡入淡出。横排在下方居中；竖排在右边从上往下、从右往左排。
+    private static func subtitle(_ text: String, language: MoodLanguage, style: MoodSubtitle, size: CGSize, from: Double, to: Double) -> CALayer {
+        let vertical = style == .vertical && language != .en
         // 竖屏、方屏、横屏各自合适的字号（宽 1080 竖屏约 50，方屏 1440 约 58，横屏 1920 约 54）。
         let fontSize = size.width < size.height ? size.width * 0.046 : (size.width == size.height ? size.width * 0.04 : size.width * 0.028)
         let names: [String]
@@ -683,43 +723,77 @@ enum MoodOpening {
         case .en: names = ["Georgia-Italic", "Georgia", "TimesNewRomanPS-ItalicMT"]
         }
         let font = names.lazy.compactMap { UIFont(name: $0, size: fontSize) }.first ?? .systemFont(ofSize: fontSize, weight: .light)
-        let style = NSMutableParagraphStyle()
-        style.alignment = .center
-        style.lineSpacing = fontSize * 0.25
         let shadow = NSShadow()
         shadow.shadowColor = UIColor.black.withAlphaComponent(0.75)
         shadow.shadowBlurRadius = fontSize * 0.35
         shadow.shadowOffset = .zero
-        let string = NSAttributedString(string: text, attributes: [
-            .font: font, .foregroundColor: UIColor.white.withAlphaComponent(0.95), .paragraphStyle: style, .shadow: shadow, .kern: fontSize * 0.06,
-        ])
-        let width = size.width * 0.84
-        let bounds = string.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], context: nil)
-        // 先画成图片再放进视频（导出时 CATextLayer 不一定画得出来）。
-        let pad = fontSize * 0.6
-        let box = CGSize(width: width, height: ceil(bounds.height) + pad * 2)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = false
-        let image = UIGraphicsImageRenderer(size: box, format: format).image { _ in
-            string.draw(with: CGRect(x: 0, y: pad, width: width, height: ceil(bounds.height) + 2), options: [.usesLineFragmentOrigin], context: nil)
-        }
+        let pad = fontSize * 0.6
         let layer = CALayer()
-        layer.contents = image.cgImage
         layer.contentsGravity = .resize
-        // 导出时的图层原点在左下角：字幕放在离底边 10%–14% 的地方。
-        layer.frame = CGRect(x: (size.width - width) / 2, y: size.height * (size.width < size.height ? 0.14 : 0.1), width: width, height: box.height)
+        if vertical {
+            // 竖排：一个字一个格，标点换成竖排的写法。
+            let chars = Array(text.trimmingCharacters(in: .whitespacesAndNewlines)).map { verticalForm($0) }
+            let cell = fontSize * 1.18
+            let perColumn = max(4, Int((size.height * 0.62) / cell))
+            let columns = stride(from: 0, to: chars.count, by: perColumn).map { Array(chars[$0..<min(chars.count, $0 + perColumn)]) }
+            let colGap = fontSize * 0.55
+            let box = CGSize(width: CGFloat(columns.count) * cell + CGFloat(columns.count - 1) * colGap + pad * 2,
+                             height: CGFloat(columns.map(\.count).max() ?? 1) * cell + pad * 2)
+            let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.white.withAlphaComponent(0.95), .shadow: shadow]
+            let image = UIGraphicsImageRenderer(size: box, format: format).image { _ in
+                for (c, column) in columns.enumerated() {
+                    let x = box.width - pad - CGFloat(c + 1) * cell - CGFloat(c) * colGap
+                    for (r, ch) in column.enumerated() {
+                        let s = NSAttributedString(string: String(ch), attributes: attrs)
+                        let b = s.size()
+                        s.draw(at: CGPoint(x: x + (cell - b.width) / 2, y: pad + CGFloat(r) * cell + (cell - b.height) / 2))
+                    }
+                }
+            }
+            layer.contents = image.cgImage
+            // 导出时的图层原点在左下角：贴右边、上方 14% 往下排。
+            layer.frame = CGRect(x: size.width - box.width - size.width * 0.06, y: size.height * 0.86 - box.height, width: box.width, height: box.height)
+        } else {
+            let style = NSMutableParagraphStyle()
+            style.alignment = .center
+            style.lineSpacing = fontSize * 0.25
+            let string = NSAttributedString(string: text, attributes: [
+                .font: font, .foregroundColor: UIColor.white.withAlphaComponent(0.95), .paragraphStyle: style, .shadow: shadow, .kern: fontSize * 0.06,
+            ])
+            let width = size.width * 0.84
+            let bounds = string.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], context: nil)
+            // 先画成图片再放进视频（导出时 CATextLayer 不一定画得出来）。
+            let box = CGSize(width: width, height: ceil(bounds.height) + pad * 2)
+            let image = UIGraphicsImageRenderer(size: box, format: format).image { _ in
+                string.draw(with: CGRect(x: 0, y: pad, width: width, height: ceil(bounds.height) + 2), options: [.usesLineFragmentOrigin], context: nil)
+            }
+            layer.contents = image.cgImage
+            // 导出时的图层原点在左下角：字幕放在离底边 10%–14% 的地方。
+            layer.frame = CGRect(x: (size.width - width) / 2, y: size.height * (size.width < size.height ? 0.14 : 0.1), width: width, height: box.height)
+        }
         layer.opacity = 0
         let fade = CAKeyframeAnimation(keyPath: "opacity")
-        let hold = length + 0.5
+        let span = max(0.6, to - from)
+        let edge = min(0.25, span / 4)
         fade.values = [0, 1, 1, 0]
-        fade.keyTimes = [0, NSNumber(value: 0.4 / (hold + 0.8)), NSNumber(value: (hold + 0.4) / (hold + 0.8)), 1]
-        fade.duration = hold + 0.8
-        fade.beginTime = AVCoreAnimationBeginTimeAtZero + max(0.01, at - 0.2)
+        fade.keyTimes = [0, NSNumber(value: edge / span), NSNumber(value: (span - edge) / span), 1]
+        fade.duration = span
+        fade.beginTime = AVCoreAnimationBeginTimeAtZero + from
         fade.isRemovedOnCompletion = false
         fade.fillMode = .both
         layer.add(fade, forKey: "fade")
         return layer
+    }
+
+    /// 竖排时标点、长音、括号换成竖排的样子。
+    private static func verticalForm(_ c: Character) -> Character {
+        let map: [Character: Character] = ["，": "︐", "、": "︑", "。": "︒", "：": "︓", "；": "︔", "！": "︕", "？": "︖",
+                                           "「": "﹁", "」": "﹂", "『": "﹃", "』": "﹄", "（": "︵", "）": "︶", "…": "︙",
+                                           "ー": "丨", "—": "︱", "~": "≀", "〜": "≀", ",": "︐", ".": "︒", "!": "︕", "?": "︖"]
+        return map[c] ?? c
     }
 
     /// 开头从黑场淡入、结尾淡出到黑场（像电影开头）。

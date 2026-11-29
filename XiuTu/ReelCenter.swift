@@ -53,7 +53,7 @@ final class ReelCenter {
         fresh.moodTone = m.moodTone
         fresh.moodLanguage = m.moodLanguage
         fresh.moodSpeed = m.moodSpeed
-        fresh.moodSubtitles = m.moodSubtitles
+        fresh.moodSubtitle = m.moodSubtitle
         fresh.musicOn = m.musicOn
         fresh.musicStyle = m.musicStyle
         editing[m.kind] = fresh
@@ -316,6 +316,11 @@ final class ReelLibrary {
         let dest = folder.appendingPathComponent(file)
         try? FileManager.default.removeItem(at: dest)
         guard (try? FileManager.default.copyItem(at: video, to: dest)) != nil else { return nil }
+        // 意境开场的字幕文件跟着作品走。
+        let srtSource = video.deletingLastPathComponent().appendingPathComponent("subtitles.srt")
+        let srtDest = folder.appendingPathComponent(id.uuidString + ".srt")
+        try? FileManager.default.removeItem(at: srtDest)
+        if kind == .moodOpening { try? FileManager.default.copyItem(at: srtSource, to: srtDest) }
         let (seconds, jpeg) = await Self.preview(dest)
         try? jpeg?.write(to: folder.appendingPathComponent(thumb))
         if let job, deletedJobs.remove(job) != nil { saveDeleted() }
@@ -327,7 +332,14 @@ final class ReelLibrary {
         return id
     }
 
+    /// 作品的字幕文件（意境开场才有）。
+    func subtitles(_ item: ReelWork) -> URL? {
+        let url = folder.appendingPathComponent(item.id.uuidString + ".srt")
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
     func remove(_ item: ReelWork) {
+        try? FileManager.default.removeItem(at: folder.appendingPathComponent(item.id.uuidString + ".srt"))
         if let job = item.job {
             deletedJobs.insert(job)
             saveDeleted()

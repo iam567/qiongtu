@@ -262,7 +262,7 @@ final class ReelModel {
     var moodSpeaker: MoodSpeaker { moodHeyGen.map { .heygen($0) } ?? .persona(moodVoice) }
     var moodTone: MoodTone = .gentle
     var moodLanguage: MoodLanguage = .zh
-    var moodSubtitles = true
+    var moodSubtitle: MoodSubtitle = .horizontal
     /// 语速（0.7–1.5 倍，不变调）。
     var moodSpeed = 1.0
 
@@ -277,7 +277,7 @@ final class ReelModel {
     /// 意境开场：拼好、还没配音的那版（改语速 / 声音后重新配音用），和当前成片用的配音设置。
     var joinedOutput: String?
     var voicedWith: String?
-    var voiceSignature: String { "\(moodSpeaker.cacheKey)|\(moodTone.rawValue)|\(moodLanguage.rawValue)|\(moodSpeed)|\(moodSubtitles)" }
+    var voiceSignature: String { "\(moodSpeaker.cacheKey)|\(moodTone.rawValue)|\(moodLanguage.rawValue)|\(moodSpeed)|\(moodSubtitle.rawValue)" }
     /// 成片出来以后改了配音设置（语速、声音、语气、语言、字幕）。
     var voiceChanged: Bool {
         kind == .moodOpening && output != nil && joinedOutput != nil && voicedWith != nil && voicedWith != voiceSignature
@@ -507,7 +507,7 @@ final class ReelModel {
         let film = "\(filmMode)|\(shotPlan?.title ?? "")|\(shotPlan?.shots.count ?? 0)"
         let media = photos.map(\.url.lastPathComponent).joined(separator: ",") + "|" + videos.map(\.url.lastPathComponent).joined(separator: ",")
         let dream = [dreamStyle.rawValue, dreamAnime.rawValue, String(dreamLight), String(dreamScenery), String(dreamEffects)].joined(separator: ",")
-        let mood = [String(musicOn), musicStyle.rawValue, musicFile ?? "", moodVoice.rawValue, moodHeyGen?.id ?? "", String(moodSpeed), moodTone.rawValue, moodLanguage.rawValue, String(moodSubtitles), String(shotPlan?.lines?.count ?? 0)].joined(separator: ",")
+        let mood = [String(musicOn), musicStyle.rawValue, musicFile ?? "", moodVoice.rawValue, moodHeyGen?.id ?? "", String(moodSpeed), moodTone.rawValue, moodLanguage.rawValue, moodSubtitle.rawValue, String(shotPlan?.lines?.count ?? 0)].joined(separator: ",")
         let choices = [motion.rawValue, aspect.rawValue, String(seconds), director.rawValue, camera.rawValue, dream, mood].joined(separator: ",")
         let out = output?.lastPathComponent ?? ""
         return [String(submitted), film, media, text, choices, segs, out].joined(separator: "|")
@@ -547,7 +547,7 @@ final class ReelModel {
                       submitted: submitted, submittedAt: submittedAt, plan: shotPlan, filmMode: filmMode,
                       dream: [dreamStyle.rawValue, dreamAnime.rawValue, dreamLight ? "1" : "0", dreamScenery ? "1" : "0", dreamEffects ? "1" : "0"],
                       model: pinnedModel,
-                      mood: [moodVoice.rawValue, moodTone.rawValue, moodLanguage.rawValue, moodSubtitles ? "1" : "0",
+                      mood: [moodVoice.rawValue, moodTone.rawValue, moodLanguage.rawValue, moodSubtitle.rawValue,
                              moodHeyGen.flatMap { try? JSONEncoder().encode($0) }.flatMap { String(data: $0, encoding: .utf8) } ?? "",
                              String(moodSpeed)],
                       music: [musicOn ? "1" : "0", musicStyle.rawValue, musicBrief ?? "", musicFile ?? "", bareOutput ?? ""],
@@ -596,7 +596,7 @@ final class ReelModel {
             moodHeyGen = mood.count > 4 ? mood[4].data(using: .utf8).flatMap { try? JSONDecoder().decode(HeyGenVoice.self, from: $0) } : nil
             moodTone = MoodTone(rawValue: mood[1]) ?? .gentle
             moodLanguage = MoodLanguage(rawValue: mood[2]) ?? .zh
-            moodSubtitles = mood[3] == "1"
+            moodSubtitle = MoodSubtitle(rawValue: mood[3]) ?? .horizontal
         }
         if let dream = d.dream, dream.count == 5 {
             dreamStyle = DreamStyle(rawValue: dream[0]) ?? .shinkai
@@ -1424,7 +1424,7 @@ final class ReelModel {
             var final = joined
             do {
                 final = try await MoodOpening.finish(video: joined, lines: lines, speaker: moodSpeaker, tone: moodTone, language: moodLanguage, speed: moodSpeed,
-                                                     subtitles: moodSubtitles, size: aspect.size, folder: folder)
+                                                     subtitles: moodSubtitle, size: aspect.size, folder: folder)
                 voicedWith = signature
             } catch {
                 note = "重新配音没做出来：\(error.localizedDescription)"
@@ -1840,7 +1840,7 @@ final class ReelModel {
                 do {
                     let signature = voiceSignature
                     final = try await MoodOpening.finish(video: dest, lines: lines, speaker: moodSpeaker, tone: moodTone, language: moodLanguage, speed: moodSpeed,
-                                                         subtitles: moodSubtitles, size: size, folder: folder)
+                                                         subtitles: moodSubtitle, size: size, folder: folder)
                     voicedWith = signature
                 } catch {
                     note = (note.map { $0 + "\n" } ?? "") + "独白配音没做出来，先给你没有配音的版本。原因：\(error.localizedDescription)"
